@@ -27,7 +27,7 @@ async function run(ctx, args, opts) {
     if (r.refreshError) {
       logger.warn(`代理刷新被拦截 (${r.refreshError})；注册表已恢复，重新打开浏览器或注销后生效`);
     }
-    logger.info('提示: 下次关机前执行 metactl proxy off；若想开机自动恢复，见 README「断网自救」');
+    logger.info('提示: 下次关机前执行 metactl disconnect；忘记的话开机后无法上网时再执行 metactl fix');
   }
   return out;
 }

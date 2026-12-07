@@ -2,6 +2,9 @@
 
 // 只放模板与默认值。任何运行时实测值（release tag、digest、订阅信息、端口占用）都不得出现在这里。
 
+const pkg = require('../package.json');
+const TOOL_UA = 'metactl/' + (pkg.version || '0.0.0');
+
 const DEFAULT_CONFIG = {
   version: 1,
   ports: {
@@ -18,7 +21,7 @@ const DEFAULT_CONFIG = {
   // 本地网页操作端的端口。只监听回环地址，不对外暴露
   webPort: 17893,
   // 订阅服务通常按 UA 里的 clash / mihomo 关键字返回原生 YAML
-  userAgent: 'Clash/2024 mihomo/1.19 metactl/0.1',
+  userAgent: 'Clash/2024 mihomo/1.19 ' + TOOL_UA,
   kernel: {
     // auto = 跟随 process.arch 推导；也可显式 x64 / ia32 / arm64
     arch: 'auto',
@@ -32,7 +35,7 @@ const DEFAULT_CONFIG = {
 const GITHUB = {
   latestApi: 'https://api.github.com/repos/MetaCubeX/mihomo/releases/latest',
   apiVersion: '2022-11-28',
-  apiUserAgent: 'metactl/0.1',
+  apiUserAgent: TOOL_UA,
   // 资产名模板：tag 在运行时从 API 取得后填入，精确名相等匹配
   assetNameTemplate: 'mihomo-windows-{arch}{compat}-{tag}.zip',
 };

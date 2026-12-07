@@ -16,7 +16,7 @@ async function run(ctx, args, opts) {
     logger.info(`内核已在运行 (PID ${r.kernel.pid})，直接复用`);
   }
   logger.ok(`系统代理已开启 -> ${r.proxy.server}`);
-  logger.info('提示: Node / curl / git 默认不读系统代理；验证请用浏览器，或 curl.exe -x http://' + r.proxy.server);
+  logger.info('提示: Node / curl / git 默认不读系统代理；可用 metactl env 取 HTTP_PROXY，或 curl.exe -x http://' + r.proxy.server);
   logger.info('提醒: 关机或重启前执行 metactl disconnect；忘记的话开机后无法上网时执行 metactl fix');
   return r;
 }

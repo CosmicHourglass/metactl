@@ -92,7 +92,10 @@ async function run(ctx, args, opts) {
   }
 
   // 三、切换
-  const r = await nodes.switchNode(ctx, groupName, nodeName, { proxies });
+  const r = await nodes.switchNode(ctx, groupName, nodeName, {
+    proxies,
+    flush: !!(opts && opts.flush),
+  });
   const out = { selected: r };
   logger.json(out);
   if (r.confirmed) {
@@ -100,7 +103,11 @@ async function run(ctx, args, opts) {
   } else {
     logger.warn(`已请求切换 ${r.group} → ${r.node}，但内核回读到的选中项是 ${r.now || '(空)'}`);
   }
-  logger.info('提示: 切换只影响新建立的连接，已有的连接仍走原来的节点');
+  if (r.flushed) {
+    logger.info('已关闭旧连接，新流量将走当前节点');
+  } else {
+    logger.info('提示: 切换只影响新建立的连接，已有的连接仍走原来的节点；加 --flush 可关闭旧连接');
+  }
   logger.info('提示: 切换不落盘，内核重启后回到默认线路');
   return out;
 }

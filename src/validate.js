@@ -9,8 +9,8 @@ const { fail } = require('./errors');
 function validate(ctx, configFile) {
   const { p } = ctx;
   if (!fs.existsSync(p.mihomoExe)) {
-    fail('E_KERNEL_EXE_NOT_FOUND', '内核 mihomo.exe 不存在',
-      '请先执行 metactl init 下载内核');
+    fail('E_KERNEL_EXE_NOT_FOUND', '内核 mihomo-metactl.exe 不存在',
+      '请执行 metactl kernel install 安装内核');
   }
   if (!fs.existsSync(configFile)) {
     fail('E_CONFIG_INVALID', '待校验的配置文件不存在', '请重新执行 metactl init');

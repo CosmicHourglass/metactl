@@ -18,6 +18,7 @@ const COMMANDS = {
   select: require('./commands/select'),
   connect: require('./commands/connect'),
   disconnect: require('./commands/disconnect'),
+  env: require('./commands/env'),
   web: require('./commands/web'),
   start: require('./commands/start'),
   stop: require('./commands/stop'),
@@ -38,6 +39,7 @@ const DESCRIPTIONS = {
   select: '切换线路：查看策略组、查看候选节点、把某组切到指定节点',
   connect: '一键连接：启动内核并开启系统代理',
   disconnect: '一键断开：关闭系统代理并停止内核',
+  env: '输出代理环境变量（HTTP_PROXY 等），供不读系统代理的进程注入',
   web: '开启本地网页操作端（浏览器里切节点、连接与断开）',
   start: '启动内核（不自动开启系统代理）',
   stop: '停止内核（不自动关闭系统代理）',
@@ -121,6 +123,7 @@ function build() {
     .description(DESCRIPTIONS.select)
     .argument('[group]', '策略组名（省略则列出所有组）')
     .argument('[node]', '节点名（省略则列出该组候选）')
+    .option('--flush', '切换后关闭已有连接，使新节点立即对当前流量生效')
     .action(makeHandler(program, 'select')));
 
   addGlobals(program.command('connect')
@@ -131,6 +134,11 @@ function build() {
     .description(DESCRIPTIONS.disconnect)
     .option('--force', '系统代理无法精确恢复时仍强行关闭')
     .action(makeHandler(program, 'disconnect')));
+
+  addGlobals(program.command('env')
+    .description(DESCRIPTIONS.env)
+    .option('--shell <shell>', '赋值语法：powershell（默认）或 cmd', 'powershell')
+    .action(makeHandler(program, 'env')));
 
   addGlobals(program.command('web')
     .description(DESCRIPTIONS.web)

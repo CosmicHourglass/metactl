@@ -9,7 +9,7 @@ const tls = require('tls');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { HTTP } = require('./constants');
+const { HTTP, GITHUB } = require('./constants');
 const { AppError, wrap } = require('./errors');
 
 const NET_CODES = new Set([
@@ -129,7 +129,7 @@ function openOnce(urlStr, opts) {
 
     const mod = u.protocol === 'http:' ? httpMod : httpsMod;
     const headers = Object.assign({
-      'User-Agent': o.userAgent || 'metactl/0.1',
+      'User-Agent': o.userAgent || GITHUB.apiUserAgent,
       Accept: '*/*',
       'Accept-Encoding': 'identity',
       Connection: 'close',

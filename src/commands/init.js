@@ -9,6 +9,7 @@ const profile = require('../profile');
 const yamlPatch = require('../yaml-patch');
 const validate = require('../validate');
 const geodata = require('../geodata');
+const proc = require('../process');
 const { readJson } = require('../paths');
 const { fail } = require('../errors');
 
@@ -49,6 +50,7 @@ async function run(ctx, args, opts) {
   const configPath = yamlPatch.commit(ctx, built);
   logger.ok('生成的配置已通过 mihomo -t 校验');
 
+  const running = !!proc.status(ctx).running;
   const out = {
     subscription: { displayName: meta.displayName, bytes: meta.bytes, sha256: meta.sha256 },
     kernel: {
@@ -57,12 +59,17 @@ async function run(ctx, args, opts) {
     },
     config: { file: configPath, sha256: built.sha256 },
     ports: cfg.ports,
+    kernelRunning: running,
   };
   logger.json(out);
   logger.info(`订阅: ${logger.maskUrl(subUrl)} (${meta.displayName})`);
   logger.info(`配置: ${configPath}`);
   logger.info(`端口: mixed ${cfg.ports.mixedPort} / socks ${cfg.ports.socksPort} / http ${cfg.ports.port} / 控制 ${cfg.ports.externalController}`);
-  logger.info('下一步: metactl start -> metactl proxy on');
+  if (running) {
+    logger.warn('内核正在运行，仍使用旧配置；请执行 metactl restart 或 metactl disconnect 后再 connect 使新配置生效');
+  } else {
+    logger.info('下一步: metactl connect');
+  }
   return out;
 }
 

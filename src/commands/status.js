@@ -3,6 +3,7 @@
 const fs = require('fs');
 const proc = require('../process');
 const proxy = require('../proxy');
+const proxyEnv = require('../proxy-env');
 const { readJson } = require('../paths');
 
 async function run(ctx) {
@@ -29,6 +30,7 @@ async function run(ctx) {
   }
 
   const initialized = fs.existsSync(p.mihomoExe) && fs.existsSync(p.configYaml);
+  const env = proxyEnv.build(cfg);
   const out = {
     initialized,
     kernel: kernelInfo ? {
@@ -46,6 +48,13 @@ async function run(ctx) {
     proxyError,
     staleProxy,
     ports: cfg.ports,
+    mixedPort: env.mixedPort,
+    proxyEnv: {
+      httpProxy: env.httpProxy,
+      httpsProxy: env.httpsProxy,
+      allProxy: env.allProxy,
+      noProxy: env.noProxy,
+    },
     migrated: !!ctx.migration.migrated,
   };
   logger.json(out);

@@ -138,7 +138,9 @@ async function handleApi(ctx, pathname, req, body) {
     if (!group || !node) {
       fail('E_USAGE', '缺少策略组或节点名', '请求体需要 group 与 node 两个字段');
     }
-    const r = await nodes.switchNode(ctx, group, node, { save: true });
+    // 网页切换默认 flush，避免「切了浏览器还走旧节点」的错觉
+    const flush = !(body && body.flush === false);
+    const r = await nodes.switchNode(ctx, group, node, { flush });
     return { ok: true, selected: r };
   }
 

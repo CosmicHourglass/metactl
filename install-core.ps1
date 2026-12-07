@@ -224,6 +224,16 @@ function Show-ShadowWarning {
 
 # ---------------- 卸载 ----------------
 if ($Uninstall) {
+    # 先恢复系统代理，再删程序。否则注册表仍指向混合端口，而 metactl fix 已不在 PATH。
+    $launcherBefore = Join-Path $BinDir 'metactl.cmd'
+    if (Test-Path -LiteralPath $launcherBefore) {
+        Write-Step '正在恢复系统代理...'
+        try {
+            & $launcherBefore fix
+        } catch {
+            Write-Warning "恢复系统代理失败：$($_.Exception.Message)。如无法上网请手动关闭系统代理。"
+        }
+    }
     if (Test-Path -LiteralPath $CurrentDir) {
         Remove-Item -LiteralPath $CurrentDir -Recurse -Force
         Write-Step "已删除 $CurrentDir"
@@ -303,13 +313,22 @@ Write-Step "已安装 metactl $bareVersion 到 $CurrentDir"
 
 if (-not $SkipKernel) {
     # 内核随安装包分发：直接落盘，不联网。装不上才回落到官方 release。
+    # 运行态已有内核时不强制覆盖，避免把用户刚 update 过的内核降级回安装包版本。
     $kernelExe = Join-Path $CurrentDir 'assets\mihomo-metactl.exe'
     $kernelMeta = Join-Path $CurrentDir 'assets\kernel.json'
-    if (Test-Path -LiteralPath $kernelExe) {
+    $runtimeBin = Join-Path $DataDir 'bin'
+    $runtimeExe = Join-Path $runtimeBin 'mihomo-metactl.exe'
+    $runtimeMeta = Join-Path $runtimeBin 'kernel.json'
+    $kernelAlready = (Test-Path -LiteralPath $runtimeExe) -and (Test-Path -LiteralPath $runtimeMeta)
+    if ($kernelAlready) {
+        $existingTag = $null
+        try {
+            $existingTag = (Get-Content -LiteralPath $runtimeMeta -Raw -Encoding UTF8 | ConvertFrom-Json).tag
+        } catch { }
+        Write-Step ("运行态已有内核{0}，跳过覆盖（升级请执行 metactl kernel update）" -f $(if ($existingTag) { " $existingTag" } else { '' }))
+    } elseif (Test-Path -LiteralPath $kernelExe) {
         Write-Step '正在安装随包附带的 mihomo 内核（无需联网）...'
-        $runtimeBin = Join-Path $DataDir 'bin'
         New-Item -ItemType Directory -Force -Path $runtimeBin | Out-Null
-        $runtimeExe = Join-Path $runtimeBin 'mihomo-metactl.exe'
         Copy-Item -LiteralPath $kernelExe -Destination $runtimeExe -Force
         # 校验：落盘的 exe 确实是包里的那个 exe
         $expected = $null
@@ -333,7 +352,7 @@ if (-not $SkipKernel) {
             }
             Write-Step '内核校验通过'
         }
-        Copy-Item -LiteralPath $kernelMeta -Destination (Join-Path $runtimeBin 'kernel.json') -Force
+        Copy-Item -LiteralPath $kernelMeta -Destination $runtimeMeta -Force
         # 0.2.x 留下的旧内核文件清掉：不再被使用，却占着 60 MB
         $legacyExe = Join-Path $runtimeBin 'mihomo.exe'
         if (Test-Path -LiteralPath $legacyExe) {
@@ -355,7 +374,7 @@ Write-Host @"
 
 安装完成。请新开一个终端，然后运行：
   metactl init --sub <你的订阅地址>
-  metactl start
+  metactl connect
 
 程序目录：$CurrentDir
 数据目录：$DataDir

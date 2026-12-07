@@ -13,8 +13,15 @@ const ROOT = path.resolve(__dirname, '..');
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'metactl-test-'));
 let passed = 0;
 let failed = 0;
+let skipped = 0;
+// 用法: node test/run.js [关键字...]  —— 只跑名称包含关键字的用例
+const FILTERS = process.argv.slice(2).filter((a) => a && !a.startsWith('-'));
 
 async function t(name, fn) {
+  if (FILTERS.length && !FILTERS.some((f) => name.includes(f))) {
+    skipped++;
+    return;
+  }
   try { await fn(); passed++; process.stdout.write(`  OK  ${name}\n`); }
   catch (e) { failed++; process.stderr.write(` FAIL ${name}: ${e.message}\n`); }
 }
@@ -128,8 +135,10 @@ async function main() {
       'context', 'http', 'github', 'kernel', 'profile', 'yaml-patch', 'validate',
       'process', 'proxy', 'geodata', 'userpath', 'uninstall', 'cli',
       'nodes', 'lifecycle', 'web', 'web-page',
-    ]) require('../src/' + m);    for (const c of ['init', 'kernel', 'fix', 'speed', 'route', 'select', 'connect',
-      'disconnect', 'web', 'start', 'stop', 'restart', 'status', 'test', 'version',
+      'proxy-env',
+    ]) require('../src/' + m);
+    for (const c of ['init', 'kernel', 'fix', 'speed', 'route', 'select', 'connect',
+      'disconnect', 'env', 'web', 'start', 'stop', 'restart', 'status', 'test', 'version',
       'proxy', 'uninstall']) {
       require('../src/commands/' + c);
     }
@@ -457,10 +466,12 @@ async function main() {
     for (const o of ['--force', '--arch', '--compatible', '--mirror']) {
       assert.ok(kernelOpts.includes(o), 'kernel 缺少选项 ' + o);
     }
-    for (const n of ['select', 'connect', 'disconnect', 'web']) {
+    for (const n of ['select', 'connect', 'disconnect', 'env', 'web']) {
       assert.ok(names.includes(n), '缺少命令 ' + n);
     }
     assert.ok(optNames('disconnect').includes('--force'), 'disconnect 缺少 --force');
+    assert.ok(optNames('select').includes('--flush'), 'select 缺少 --flush');
+    assert.ok(optNames('env').includes('--shell'), 'env 缺少 --shell');
     const webOpts = optNames('web');
     assert.ok(webOpts.includes('--port'), 'web 缺少 --port');
     assert.ok(webOpts.includes('--no-open'), 'web 缺少 --no-open');
@@ -1385,6 +1396,133 @@ async function main() {
     }
   });
 
+  await t('proxy-env：生成注入用代理环境变量', () => {
+    const proxyEnv = require('../src/proxy-env');
+    const env = proxyEnv.build({ ports: { mixedPort: 17890 } });
+    assert.strictEqual(env.mixedPort, 17890);
+    assert.strictEqual(env.httpProxy, 'http://127.0.0.1:17890');
+    assert.strictEqual(env.httpsProxy, env.httpProxy);
+    assert.strictEqual(env.allProxy, env.httpProxy);
+    assert.ok(env.noProxy.includes('127.0.0.1'));
+    const ps = proxyEnv.formatShell(env, 'powershell');
+    assert.ok(ps.includes("$env:HTTP_PROXY='http://127.0.0.1:17890'"));
+    const cmd = proxyEnv.formatShell(env, 'cmd');
+    assert.ok(cmd.includes('set HTTP_PROXY=http://127.0.0.1:17890'));
+  });
+
+  await t('UA 跟随 package.json 版本', () => {
+    const pkg = require('../package.json');
+    assert.ok(constants.DEFAULT_CONFIG.userAgent.includes('metactl/' + pkg.version));
+    assert.strictEqual(constants.GITHUB.apiUserAgent, 'metactl/' + pkg.version);
+  });
+
+  await t('stop 超时仍存活时不得清 PID 或谎报成功', async () => {
+    const p = paths.createPaths(path.join(TMP, 'stop-timeout'));
+    // 借用当前 node 进程当「杀不掉」的假内核；tasklist 回报成 mihomo-metactl.exe 以通过映像名核对
+    paths.writeAtomic(p.pidJson, JSON.stringify({
+      pid: process.pid, startedAt: new Date().toISOString(), instanceId: 'test',
+    }) + '\n');
+    const ctx = {
+      p, cfg: config.load(p), migration: { instanceId: 'test', migrated: false },
+      logger: quietLogger,
+    };
+    await withModules({
+      '../src/system': {
+        runSync: (name) => {
+          if (name === 'taskkill.exe') return { code: 0, stdout: '', stderr: '' };
+          if (name === 'tasklist.exe') {
+            return {
+              code: 0,
+              stdout: '"mihomo-metactl.exe","' + process.pid + '","Services","0","1 K"\n',
+              stderr: '',
+            };
+          }
+          return { code: 0, stdout: '', stderr: '' };
+        },
+      },
+    }, ['../src/process'], async () => {
+      const processMod = require('../src/process');
+      const oldWait = constants.PROCESS.stopWaitMs;
+      constants.PROCESS.stopWaitMs = 200;
+      try {
+        await assert.rejects(() => processMod.stop(ctx), (e) => e && e.code === 'E_STOP_FAILED');
+        assert.ok(fs.existsSync(p.pidJson), '失败时不应清除 PID 记录');
+      } finally {
+        constants.PROCESS.stopWaitMs = oldWait;
+      }
+    });
+  });
+
+  await t('select --flush：切换后请求关闭旧连接', async () => {
+    const p = paths.createPaths(path.join(TMP, 'select-flush'));
+    const ctx = {
+      p, cfg: config.load(p), migration: { instanceId: 'x', migrated: false },
+      logger: quietLogger,
+    };
+    const calls = [];
+    await withFakeProcess({
+      status: () => ({ running: true, pid: 1 }),
+      controllerRequest: async (c, apiPath, timeout, options) => {
+        calls.push({ method: (options && options.method) || 'GET', path: apiPath });
+        if (apiPath === '/proxies') {
+          return {
+            status: 200,
+            data: {
+              proxies: {
+                '节点选择': { type: 'Selector', all: ['香港 1', '日本 1'], now: '香港 1' },
+              },
+            },
+          };
+        }
+        if (apiPath.indexOf('/proxies/') === 0) {
+          return { status: 200, data: { type: 'Selector', all: ['香港 1', '日本 1'], now: '日本 1' } };
+        }
+        return { status: 200, data: {} };
+      },
+      controllerPut: async (c, apiPath) => {
+        calls.push({ method: 'PUT', path: apiPath });
+        return { status: 204, data: null };
+      },
+      controllerDelete: async (c, apiPath) => {
+        calls.push({ method: 'DELETE', path: apiPath });
+        return { status: 204, data: null };
+      },
+    }, async (select) => {
+      const r = await select.run(ctx, ['节点选择', '日本 1'], { flush: true });
+      assert.strictEqual(r.selected.flushed, true);
+      assert.ok(calls.some((x) => x.method === 'DELETE' && x.path === '/connections'));
+    }, ['../src/commands/select', '../src/nodes']);
+  });
+
+  await t('restart 启动失败时应收掉悬空代理', async () => {
+    const p = paths.createPaths(path.join(TMP, 'restart-fail'));
+    const ctx = {
+      p, cfg: config.load(p), migration: { instanceId: 'x', migrated: false },
+      logger: quietLogger, opts: {},
+    };
+    let repaired = false;
+    await withModules({
+      '../src/process': {
+        stop: async () => ({ stopped: true, pid: 9 }),
+        status: () => ({ running: false }),
+      },
+      '../src/lifecycle': {
+        startKernel: async () => {
+          const err = new Error('boom');
+          err.code = 'E_SPAWN_FAILED';
+          throw err;
+        },
+      },
+      '../src/proxy': {
+        repair: () => { repaired = true; return { changed: true, mode: 'cleared' }; },
+      },
+    }, ['../src/commands/restart'], async () => {
+      const restart = require('../src/commands/restart');
+      await assert.rejects(() => restart.run(ctx), (e) => e && e.code === 'E_SPAWN_FAILED');
+      assert.strictEqual(repaired, true);
+    });
+  });
+
   await t('禁词扫描全绿', () => {
     const hits = scan.scan();
     if (hits.length) {
@@ -1393,7 +1531,7 @@ async function main() {
   });
 
   try { fs.rmSync(TMP, { recursive: true, force: true }); } catch (_) { /* ignore */ }
-  process.stdout.write(`\n测试完成: ${passed} 通过, ${failed} 失败\n`);
+  process.stdout.write(`\n测试完成: ${passed} 通过, ${failed} 失败${skipped ? `, ${skipped} 跳过` : ''}\n`);
   if (failed) process.exitCode = 1;
 }
 

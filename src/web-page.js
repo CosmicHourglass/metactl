@@ -208,9 +208,12 @@ select{flex:1;font:inherit;padding:7px 10px;border-radius:8px;
         s.proxy && s.proxy.enabled ? 'good' : '');
       setText('v-mode', s.mode || '-');
       setText('v-port', s.mixedPort || '-');
-      renderGroups(s.groups);
+      // 用户正在操作下拉框时不要重建 DOM，否则选到一半就被拆掉
+      var ae = document.activeElement;
+      var selecting = ae && ae.tagName === 'SELECT' && box.contains(ae);
+      if (!selecting) renderGroups(s.groups);
       document.getElementById('tip').textContent =
-        '切换只影响新建立的连接；已有的连接仍走原来的节点。';
+        '网页切换会关闭旧连接，使新节点尽快生效；CLI 默认不影响已有连接，可加 --flush。';
     }).catch(function(e){ toast(String(e), 'err'); });
   }
 

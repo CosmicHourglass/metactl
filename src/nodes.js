@@ -93,7 +93,14 @@ async function switchNode(ctx, groupName, nodeName, opts) {
   const now = (after && after.data && after.data.now != null) ? String(after.data.now) : null;
   const confirmed = now === nodeName;
 
-  return { group: groupName, node: nodeName, now, confirmed };
+  // 切换默认只影响新连接；flush 时关掉已有连接，让后续请求立刻走新节点
+  let flushed = false;
+  if (o.flush) {
+    const d = await proc.controllerDelete(ctx, '/connections');
+    flushed = !!(d && (d.status === 204 || d.status === 200));
+  }
+
+  return { group: groupName, node: nodeName, now, confirmed, flushed };
 }
 
 module.exports = {

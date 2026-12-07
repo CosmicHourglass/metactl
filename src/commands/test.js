@@ -14,7 +14,7 @@ async function run(ctx) {
   const add = (name, ok, detail) => checks.push({ name, ok, detail: detail || '' });
 
   const hasExe = fs.existsSync(p.mihomoExe);
-  add('内核文件', hasExe, hasExe ? p.mihomoExe : '缺少 mihomo.exe');
+  add('内核文件', hasExe, hasExe ? p.mihomoExe : '缺少 mihomo-metactl.exe');
   const hasConfig = fs.existsSync(p.configYaml);
   add('生成配置', hasConfig, hasConfig ? p.configYaml : '缺少 config.yaml');
   const hasProfile = fs.existsSync(p.profileYaml);

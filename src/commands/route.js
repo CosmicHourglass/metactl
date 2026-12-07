@@ -71,7 +71,8 @@ async function run(ctx, args, opts) {
   const allowLan = !!(conf.data && conf.data['allow-lan']);
   const expected = '127.0.0.1:' + cfg.ports.mixedPort;
   const groups = groupRows(px && px.data ? px.data.proxies : null);
-  const connections = connectionRows(con && con.data ? con.data.connections : null, 20);
+  // JSON 带全部连接；终端只打印前 20 条，避免刷屏
+  const connections = connectionRows(con && con.data ? con.data.connections : null, Number.MAX_SAFE_INTEGER);
   const aligned = pointsToMetactl(proxyState, cfg);
 
   const out = {
@@ -110,13 +111,15 @@ async function run(ctx, args, opts) {
     logger.info(`    ${g.name} [${g.type}] → ${g.now || '(未选中)'}`);
   }
 
+  const displayLimit = 20;
+  const display = connections.shown.slice(0, displayLimit);
   logger.info(`  活跃连接  : ${connections.total} 条`);
-  for (const c of connections.shown) {
+  for (const c of display) {
     const chains = c.chains.length ? c.chains.join(' → ') : '(无)';
     logger.info(`    ${c.host}${c.port ? ':' + c.port : ''} | ${c.rule || '-'}${c.rulePayload ? '/' + c.rulePayload : ''} | ${chains}`);
   }
-  if (connections.total > connections.shown.length) {
-    logger.info(`    ... 另有 ${connections.total - connections.shown.length} 条，--json 可查看全部`);
+  if (connections.total > display.length) {
+    logger.info(`    ... 另有 ${connections.total - display.length} 条，--json 可查看全部`);
   }
 
   if (!aligned && !proxyError) {

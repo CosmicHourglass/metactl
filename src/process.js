@@ -174,6 +174,11 @@ function controllerPut(ctx, apiPath, body, timeoutMs) {
   return controllerRequest(ctx, apiPath, timeoutMs || 5000, { method: 'PUT', body });
 }
 
+// 关闭活跃连接：DELETE /connections。切换节点后用它让新选中立刻作用于已有流量。
+function controllerDelete(ctx, apiPath, timeoutMs) {
+  return controllerRequest(ctx, apiPath, timeoutMs || 5000, { method: 'DELETE' });
+}
+
 async function waitHealthy(ctx) {
   const deadline = Date.now() + PROCESS.healthMaxMs;
   let last = null;
@@ -268,7 +273,7 @@ async function stop(ctx) {
   const r = runSync('taskkill.exe', ['/PID', String(st.pid), '/T', '/F']);
   if (r.code !== 0) {
     fail('E_STOP_FAILED', `终止进程失败 (PID ${st.pid})`,
-      '可手动在任务管理器结束 mihomo.exe，或查看 .runtime/logs/metactl.log');
+      '可手动在任务管理器结束 mihomo-metactl.exe，或查看 .runtime/logs/metactl.log');
   }
   const deadline = Date.now() + PROCESS.stopWaitMs;
   while (Date.now() < deadline) {
@@ -278,11 +283,19 @@ async function stop(ctx) {
     if (!alive) break;
     await delay(200);
   }
+  // 超时仍存活：不要清 PID 记录，否则下次启动会当成「没在跑」再撞端口
+  let stillAlive = false;
+  try { process.kill(st.pid, 0); stillAlive = true; }
+  catch (e) { stillAlive = e && e.code === 'EPERM'; }
+  if (stillAlive) {
+    fail('E_STOP_FAILED', `终止进程超时，PID ${st.pid} 仍在运行`,
+      '可手动在任务管理器结束 mihomo-metactl.exe，或查看 .runtime/logs/metactl.log');
+  }
   clearPid(p);
   return { stopped: true, pid: st.pid };
 }
 
 module.exports = {
   probePort, checkPorts, portOwner, imageNameOf, clearPid, configHash,
-  status, controllerRequest, controllerPut, waitHealthy, start, stop,
+  status, controllerRequest, controllerPut, controllerDelete, waitHealthy, start, stop,
 };

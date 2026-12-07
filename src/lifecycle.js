@@ -9,6 +9,7 @@
 const fs = require('fs');
 const proc = require('./process');
 const proxy = require('./proxy');
+const proxyEnv = require('./proxy-env');
 const { fail } = require('./errors');
 
 function ensureReady(p) {
@@ -40,6 +41,7 @@ async function connect(ctx) {
 
   try {
     const pr = proxy.on(ctx, { silent: true });
+    const env = proxyEnv.build(ctx.cfg);
     return {
       connected: true,
       kernel: {
@@ -50,6 +52,13 @@ async function connect(ctx) {
         version: rec.version || null,
       },
       proxy: { enabled: true, server: pr.server, refreshed: pr.refreshed },
+      mixedPort: env.mixedPort,
+      proxyEnv: {
+        httpProxy: env.httpProxy,
+        httpsProxy: env.httpsProxy,
+        allProxy: env.allProxy,
+        noProxy: env.noProxy,
+      },
     };
   } catch (e) {
     // 代理没开成就不算连上：把本次启动的内核收回去，
