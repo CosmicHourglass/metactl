@@ -29,6 +29,10 @@ function connectionRows(connections, max) {
     shown: list.slice(0, max).map((x) => {
       const m = x && x.metadata ? x.metadata : {};
       return {
+        // id / 上下行给网页关单条与展示流量；CLI 只打印 host/rule/chains
+        id: x && x.id != null ? String(x.id) : null,
+        upload: Number.isFinite(Number(x && x.upload)) ? Number(x.upload) : 0,
+        download: Number.isFinite(Number(x && x.download)) ? Number(x.download) : 0,
         host: m.host || m.destinationIP || '?',
         port: m.destinationPort == null ? null : m.destinationPort,
         network: m.network || null,

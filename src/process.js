@@ -174,6 +174,11 @@ function controllerPut(ctx, apiPath, body, timeoutMs) {
   return controllerRequest(ctx, apiPath, timeoutMs || 5000, { method: 'PUT', body });
 }
 
+// 改运行时配置片段：PATCH /configs（例如切分流模式）。只影响当前进程，不落盘。
+function controllerPatch(ctx, apiPath, body, timeoutMs) {
+  return controllerRequest(ctx, apiPath, timeoutMs || 5000, { method: 'PATCH', body });
+}
+
 // 关闭活跃连接：DELETE /connections。切换节点后用它让新选中立刻作用于已有流量。
 function controllerDelete(ctx, apiPath, timeoutMs) {
   return controllerRequest(ctx, apiPath, timeoutMs || 5000, { method: 'DELETE' });
@@ -297,5 +302,6 @@ async function stop(ctx) {
 
 module.exports = {
   probePort, checkPorts, portOwner, imageNameOf, clearPid, configHash,
-  status, controllerRequest, controllerPut, controllerDelete, waitHealthy, start, stop,
+  status, controllerRequest, controllerPut, controllerPatch, controllerDelete,
+  waitHealthy, start, stop,
 };

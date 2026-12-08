@@ -100,6 +100,8 @@ const PROC_DEPENDENTS = [
   '../src/nodes', '../src/lifecycle', '../src/web',
   '../src/commands/select', '../src/commands/connect', '../src/commands/disconnect',
   '../src/commands/web', '../src/commands/start', '../src/commands/restart',
+  // web 现在直接依赖 speed / route 里的纯函数，mock process 后必须一起重载
+  '../src/commands/speed', '../src/commands/route',
 ];
 
 // 替换若干模块的导出后跑一段逻辑，结束后全部还原。
@@ -1296,13 +1298,36 @@ async function main() {
     const p = paths.createPaths(path.join(TMP, 'web'));
     paths.ensureDirs(p);
     const ctx = { p, cfg: config.load(p), logger: quietLogger, migration: { instanceId: 'x' } };
-    const proxies = { '主组': { type: 'Selector', now: 'A', all: ['A', 'B'] } };
+    const proxies = {
+      '主组': { type: 'Selector', now: 'A', all: ['A', 'B'] },
+      A: { type: 'ss', all: undefined },
+      B: { type: 'ss' },
+    };
+    let mode = 'rule';
+    let running = true;
     const fakeProc = {
-      status: () => ({ running: true, pid: 1 }),
+      status: () => ({ running, pid: running ? 1 : null }),
       controllerRequest: async (c, apiPath) => {
         if (apiPath === '/proxies') return { status: 200, data: { proxies } };
         if (apiPath === '/version') return { status: 200, data: { version: 'v-test' } };
-        if (apiPath === '/configs') return { status: 200, data: { mode: 'rule' } };
+        if (apiPath === '/configs') return { status: 200, data: { mode } };
+        if (apiPath === '/connections') {
+          return {
+            status: 200,
+            data: {
+              connections: [{
+                id: 'conn-1', upload: 10, download: 20,
+                metadata: { host: 'example.com', destinationPort: 443, network: 'tcp' },
+                rule: 'PROXY', rulePayload: '', chains: ['主组', 'A'],
+              }],
+            },
+          };
+        }
+        const delay = /^\/proxies\/([^/]+)\/delay\?/.exec(apiPath);
+        if (delay) {
+          const name = decodeURIComponent(delay[1]);
+          return { status: 200, data: { delay: name === 'A' ? 120 : 80 } };
+        }
         const m = /^\/proxies\/([^/]+)$/.exec(apiPath);
         if (m) return { status: 200, data: { now: proxies[decodeURIComponent(m[1])].now } };
         return { status: 200, data: {} };
@@ -1311,6 +1336,19 @@ async function main() {
         const name = decodeURIComponent(apiPath.replace(/^\/proxies\//, ''));
         proxies[name].now = body.name;
         return { status: 204 };
+      },
+      controllerPatch: async (c, apiPath, body) => {
+        if (apiPath === '/configs' && body && body.mode) {
+          mode = body.mode;
+          return { status: 204 };
+        }
+        return { status: 400, data: { message: 'bad patch' } };
+      },
+      controllerDelete: async (c, apiPath) => {
+        if (apiPath === '/connections' || apiPath.indexOf('/connections/') === 0) {
+          return { status: 204 };
+        }
+        return { status: 404 };
       },
     };
     const fakeProxy = { current: () => ({ enabled: true, server: '127.0.0.1:17890' }) };
@@ -1374,6 +1412,39 @@ async function main() {
         const badj = JSON.parse(bad.body);
         assert.strictEqual(badj.ok, false);
         assert.strictEqual(badj.error.code, 'E_USAGE');
+
+        const con = await call('GET', '/api/connections', undefined, auth);
+        const conj = JSON.parse(con.body);
+        assert.strictEqual(conj.ok, true);
+        assert.strictEqual(conj.connections.total, 1);
+        assert.strictEqual(conj.connections.shown[0].id, 'conn-1');
+        assert.strictEqual(conj.connections.shown[0].upload, 10);
+
+        const closed = await call('POST', '/api/connections/close', { id: 'conn-1' }, auth);
+        assert.strictEqual(JSON.parse(closed.body).ok, true);
+
+        const modeBad = await call('POST', '/api/mode', { mode: 'weird' }, auth);
+        const modeBadJ = JSON.parse(modeBad.body);
+        assert.strictEqual(modeBadJ.ok, false);
+        assert.strictEqual(modeBadJ.error.code, 'E_USAGE');
+
+        const modeOk = await call('POST', '/api/mode', { mode: 'global' }, auth);
+        const modeOkJ = JSON.parse(modeOk.body);
+        assert.strictEqual(modeOkJ.ok, true);
+        assert.strictEqual(modeOkJ.mode, 'global');
+        assert.strictEqual(mode, 'global');
+
+        const speedOk = await call('POST', '/api/speed', {}, auth);
+        const speedJ = JSON.parse(speedOk.body);
+        assert.strictEqual(speedJ.ok, true);
+        assert.ok(speedJ.stats.total >= 2);
+        assert.ok(speedJ.results.length >= 1);
+
+        running = false;
+        const speedDown = await call('POST', '/api/speed', {}, auth);
+        const speedDownJ = JSON.parse(speedDown.body);
+        assert.strictEqual(speedDownJ.ok, false);
+        assert.strictEqual(speedDownJ.error.code, 'E_SPEED_NO_KERNEL');
       } finally {
         server.close();
       }

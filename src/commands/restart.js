@@ -27,7 +27,6 @@ async function run(ctx) {
   logger.json(out);
   logger.ok(`内核已重启 PID ${rec.pid}${before.pid ? ` (原 ${before.pid})` : ''}`);
   logger.info('系统代理设置保持不变');
-  logger.info('提示: 节点选择不落盘，重启后回到订阅里的默认线路');
   return out;
 }
 

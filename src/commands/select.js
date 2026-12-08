@@ -108,7 +108,6 @@ async function run(ctx, args, opts) {
   } else {
     logger.info('提示: 切换只影响新建立的连接，已有的连接仍走原来的节点；加 --flush 可关闭旧连接');
   }
-  logger.info('提示: 切换不落盘，内核重启后回到默认线路');
   return out;
 }
 

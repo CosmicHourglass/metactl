@@ -15,6 +15,8 @@ const proc = require('./process');
 const proxy = require('./proxy');
 const nodes = require('./nodes');
 const lifecycle = require('./lifecycle');
+const speed = require('./commands/speed');
+const route = require('./commands/route');
 const { PAGE } = require('./web-page');
 const { fail } = require('./errors');
 const { resolveExe } = require('./system');
@@ -22,6 +24,8 @@ const { resolveExe } = require('./system');
 const HOST = '127.0.0.1';
 const MAX_BODY = 64 * 1024;
 const COOKIE_NAME = 'metactl_token';
+const MODE_SET = new Set(['rule', 'global', 'direct']);
+const CONNECTIONS_CAP = 200;
 
 // 从 Cookie 里取令牌：用户从 metactl web 打开过一次之后，
 // 直接访问根路径（没带 ?token=）也能继续用，不会因为丢了地址参数就废掉。
@@ -124,6 +128,116 @@ async function statusPayload(ctx) {
   return out;
 }
 
+// 网页测速：复用 speed 模块导出的纯函数，不走 speed.run（那条路径会打 CLI 日志，
+// 且全部失败就抛错；网页需要把失败明细也带回前端）。
+async function speedPayload(ctx, body) {
+  const st = proc.status(ctx);
+  if (!st.running) {
+    fail('E_SPEED_NO_KERNEL', '内核未运行，无法测速', '请先一键连接或启动内核');
+  }
+  const timeout = Math.min(30000, Math.max(200,
+    parseInt(body && body.timeout, 10) || speed.DEFAULT_TIMEOUT));
+  const list = await proc.controllerRequest(ctx, '/proxies', 8000);
+  if (!list || list.status !== 200 || !list.data || !list.data.proxies) {
+    fail('E_SPEED_CONTROLLER', '无法读取代理列表（外部控制器不可达或鉴权失败）',
+      '请确认内核已启动；可执行 metactl status 排查');
+  }
+  const proxies = list.data.proxies;
+  const groups = speed.collectGroups(proxies);
+  if (!groups.length) {
+    fail('E_SPEED_NO_NODES', '订阅里没有可测速的代理组',
+      '请执行 metactl init 更新订阅');
+  }
+  const { chosen, universe } = speed.pickGroups(groups, null);
+  const names = speed.leafNodes(proxies, universe);
+  if (!names.length) {
+    fail('E_SPEED_NO_NODES', '没有可测速的实际节点',
+      '请检查订阅内容');
+  }
+  const groupUrls = speed.readGroupUrls(ctx.p.configYaml);
+  const url = speed.resolveUrl({}, groupUrls, chosen.map((g) => g.name));
+  const measured = await speed.measureAll(ctx, names, url, timeout);
+  const ok = measured.filter((r) => r.state === 'measured')
+    .map((r) => ({ name: r.name, delay: r.delay }))
+    .sort((a, b) => a.delay - b.delay);
+  const bad = measured.filter((r) => r.state !== 'measured');
+  const timeoutCount = bad.filter((r) => r.state === 'timeout').length;
+  const errorCount = bad.length - timeoutCount;
+  const stats = {
+    total: names.length,
+    ok: ok.length,
+    failed: bad.length,
+    timeout: timeoutCount,
+    error: errorCount,
+    fastest: ok.length ? ok[0].delay : null,
+    slowest: ok.length ? ok[ok.length - 1].delay : null,
+    average: ok.length
+      ? Math.round(ok.reduce((s, x) => s + x.delay, 0) / ok.length)
+      : null,
+  };
+  return {
+    ok: true,
+    url,
+    timeout,
+    stats,
+    results: ok.map((r, i) => ({ rank: i + 1, name: r.name, delay: r.delay })),
+    failures: bad.map((r) => ({ name: r.name, state: r.state, detail: r.detail || null })),
+  };
+}
+
+async function connectionsPayload(ctx) {
+  const st = proc.status(ctx);
+  if (!st.running) {
+    fail('E_ROUTE_NO_KERNEL', '内核未运行，无法查看连接', '请先一键连接或启动内核');
+  }
+  const con = await proc.controllerRequest(ctx, '/connections', 8000);
+  if (!con || con.status !== 200) {
+    fail('E_ROUTE_CONTROLLER', '无法读取活跃连接（外部控制器不可达或鉴权失败）',
+      '请执行 metactl status 排查');
+  }
+  const rows = route.connectionRows(
+    con.data && con.data.connections, CONNECTIONS_CAP);
+  return { ok: true, connections: rows };
+}
+
+async function closeConnections(ctx, body) {
+  const st = proc.status(ctx);
+  if (!st.running) {
+    fail('E_ROUTE_NO_KERNEL', '内核未运行，无法关闭连接', '请先一键连接或启动内核');
+  }
+  const id = body && body.id != null && String(body.id).trim()
+    ? String(body.id).trim() : '';
+  const apiPath = id
+    ? '/connections/' + encodeURIComponent(id)
+    : '/connections';
+  const d = await proc.controllerDelete(ctx, apiPath);
+  const closed = !!(d && (d.status === 204 || d.status === 200));
+  if (!closed) {
+    fail('E_WEB_FAILED', id ? '关闭该连接失败' : '关闭全部连接失败',
+      '请确认内核仍在运行后重试');
+  }
+  return { ok: true, closed: true, id: id || null, all: !id };
+}
+
+async function setMode(ctx, body) {
+  const st = proc.status(ctx);
+  if (!st.running) {
+    fail('E_NOT_RUNNING', '内核未运行，无法切换分流模式', '请先一键连接或启动内核');
+  }
+  const mode = body && body.mode ? String(body.mode).toLowerCase() : '';
+  if (!MODE_SET.has(mode)) {
+    fail('E_USAGE', '分流模式无效', 'mode 只能是 rule、global 或 direct');
+  }
+  // 只改运行时，不写 config.json；重启后仍回配置默认值（与切换线路不落盘一致）
+  const r = await proc.controllerPatch(ctx, '/configs', { mode });
+  if (!r || (r.status !== 204 && r.status !== 200)) {
+    const detail = r && r.data && r.data.message ? String(r.data.message) : '';
+    fail('E_WEB_FAILED', '切换分流模式失败' + (detail ? '：' + detail : ''),
+      '请确认内核仍在运行后重试');
+  }
+  return { ok: true, mode };
+}
+
 async function handleApi(ctx, pathname, req, body) {
   if (pathname === '/api/status' && req.method === 'GET') return statusPayload(ctx);
 
@@ -160,6 +274,22 @@ async function handleApi(ctx, pathname, req, body) {
   if (pathname === '/api/stop' && req.method === 'POST') {
     const r = await proc.stop(ctx);
     return { ok: true, stopped: !!r.stopped, pid: r.pid || null };
+  }
+
+  if (pathname === '/api/speed' && req.method === 'POST') {
+    return speedPayload(ctx, body);
+  }
+
+  if (pathname === '/api/connections' && req.method === 'GET') {
+    return connectionsPayload(ctx);
+  }
+
+  if (pathname === '/api/connections/close' && req.method === 'POST') {
+    return closeConnections(ctx, body);
+  }
+
+  if (pathname === '/api/mode' && req.method === 'POST') {
+    return setMode(ctx, body);
   }
 
   fail('E_USAGE', `未知接口: ${req.method} ${pathname}`, '可用接口见 README');
