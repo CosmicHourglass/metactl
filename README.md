@@ -1,6 +1,6 @@
 # metactl
 
-Windows 上管理 [mihomo (Clash.Meta)](https://github.com/MetaCubeX/mihomo) 内核的命令行工具。添加订阅、启停内核、开关系统代理、切换线路、节点延迟测速，也能开一个本地网页操作端。
+Windows 上管理 [mihomo (Clash.Meta)](https://github.com/MetaCubeX/mihomo) 内核的命令行工具。添加订阅、启停内核、开关系统代理、切换线路、节点延迟测速；也可以开本地网页操作端做连接、切节点、测速与看活跃连接。
 
 ## 安装
 
@@ -72,18 +72,28 @@ metactl disconnect
 metactl select                          # 列出所有策略组与当前选中
 metactl select 节点选择                  # 列出该组的候选节点
 metactl select 节点选择 "香港 2"          # 切到指定节点
+metactl select 节点选择 "香港 2" --flush  # 切换后关闭旧连接，让新节点尽快生效
 ```
 
 只有 `Selector` 类型的组能手动挑节点；「自动选择」这类 `URLTest` 组由内核按延迟自动选，对它执行切换会被拒绝。
 
-切换立即生效，但**只影响新建立的连接**，已有的连接仍走原来的节点。
+默认只影响**新建立的连接**，已有连接仍走原节点；加 `--flush` 会关掉旧连接。网页端切换默认就会关闭旧连接。
+
 ## 网页操作端
 
 ```bat
 metactl web
 ```
 
-启动一个只监听本机回环地址的小服务，并自动打开浏览器：看内核与系统代理状态、一键连接 / 断开、切节点、启停内核、节点测速、查看 / 关闭活跃连接、切换分流模式（规则 / 全局 / 直连）。
+启动一个只监听本机回环地址的小服务，并自动打开浏览器。页面里可以：
+
+- 看内核 / 系统代理 / 分流模式 / 端口状态，一键连接或断开
+- 启停内核、切换 `Selector` 策略组节点（切换时会关闭旧连接）
+- 节点延迟测速，结果会标在候选节点旁
+- 查看活跃连接，并关闭单条或全部
+- 切换运行时分流模式：规则 / 全局 / 直连
+
+其它说明：
 
 - 地址里带一次性令牌，所有接口都要带令牌才能调用，浏览器里的恶意页面调不动
 - 端口默认取配置文件里的 `webPort`，用 `--port <端口>` 临时换；`--no-open` 不自动开浏览器
@@ -93,7 +103,13 @@ metactl web
 
 改的是当前用户的 `HKCU\...\Internet Settings` 三个键，无需管理员。内核未运行时 `proxy on` 会拒绝执行，避免把流量指向不存在的端口。
 
-Node、curl、git 默认**不读** Windows 系统代理，验证请用浏览器，或 `curl.exe -x http://127.0.0.1:17890 https://example.com`。
+Node、curl、git 等默认**不读** Windows 系统代理。验证可用浏览器，或：
+
+```bat
+curl.exe -x http://127.0.0.1:17890 https://example.com
+metactl env --shell powershell   :: 输出可直接粘贴的 $env:HTTP_PROXY=...
+metactl env --shell cmd          :: 输出 set HTTP_PROXY=...
+```
 
 ## 数据位置
 
