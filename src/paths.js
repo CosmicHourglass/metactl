@@ -111,6 +111,8 @@ function createPaths(root) {
     stateDir: path.join(rt, 'state'),
     instanceJson: path.join(rt, 'state', 'instance.json'),
     pidJson: path.join(rt, 'state', 'mihomo.pid'),
+    // 常驻会话互斥锁：connect / web / proxy on 同一时刻只允许一个
+    sessionLock: path.join(rt, 'state', 'session.lock'),
     proxyBackup: path.join(rt, 'state', 'proxy-backup.json'),
     logsDir: path.join(rt, 'logs'),
     logOut: path.join(rt, 'logs', 'mihomo.log'),

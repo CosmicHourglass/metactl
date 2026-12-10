@@ -31,33 +31,36 @@ metactl init --sub "https://example.com/sub/<token>/clash#MySub"
 metactl connect
 ```
 
-用完 / 关机前：
+`connect` 是常驻会话：启动内核并开启系统代理，前台阻塞；按 `Ctrl+C` 自动关闭代理并停止内核。
+
+只想让内核一直跑、代理随终端开关：
 
 ```bat
-metactl disconnect
+metactl start
+metactl proxy on
 ```
 
-`connect` = 启动内核 + 开启系统代理，`disconnect` = 关闭系统代理 + 停止内核。
-想分步来也可以：`metactl start` / `metactl proxy on` / `metactl proxy off` / `metactl stop`。
+`proxy on` 也是前台会话：`Ctrl+C` 只关代理，内核继续运行。硬杀残留或误操作可用 `metactl disconnect` / `metactl fix`。
 
-忘了 `disconnect` 就关机，下次开机连不上网时执行 `metactl fix` 一键恢复。
+同一时刻只允许一个常驻会话（`connect` / `web` / `proxy on` 互斥）。
 
 ## 命令
 
 | 命令 | 说明 |
 | --- | --- |
 | `init --sub <地址>` | 添加订阅：拉取订阅、生成并校验配置（首次必填，之后可省略） |
-| `connect` | 一键连接：启动内核 + 开启系统代理（内核已在跑就直接复用） |
-| `disconnect` | 一键断开：关闭系统代理 + 停止内核（`--force` 代理无法精确恢复时仍强行关闭） |
+| `connect` | 常驻会话：启动内核 + 开启系统代理，`Ctrl+C` 自动断开 |
+| `disconnect` | 一键断开：关闭系统代理 + 停止内核（硬杀残留用；`--force` 无法精确恢复时仍强行关闭） |
 | `env` | 输出代理环境变量（`HTTP_PROXY` 等；`--shell powershell` / `cmd`、`--json`） |
-| `start` / `stop` / `restart` | 启停内核（不自动改系统代理） |
+| `start` / `stop` / `restart` | 启停内核（持久内核；不自动改系统代理） |
 | `status` | 查看内核、进程、控制器与代理状态 |
-| `proxy on` / `proxy off` | 开启系统代理并备份原值 / 精确恢复 |
+| `proxy on` | 常驻会话：在已运行的内核上开系统代理，`Ctrl+C` 只关代理 |
+| `proxy off` / `fix` | 关代理 / 断网自救（短命令） |
 | `fix` | 断网自救：清除关机残留的代理，幂等可反复执行 |
 | `select` | 切换线路：列出策略组、查看候选节点、把某组切到指定节点（`--flush` 关闭旧连接） |
 | `speed` | 节点延迟测速排行（按节点测、默认超时 10000 ms、测试地址取订阅健康检查地址；`--limit 10`、`--group <名称>`、`--url <地址>`、`--timeout <ms>`、`--json`） |
 | `route` | 查看当前代理路线：系统代理指向、分流模式、策略组选中、活跃连接命中的规则与链路 |
-| `web` | 开启本地网页操作端：状态、连接/断开、切节点、测速、活跃连接、分流模式（`--port <端口>`、`--no-open`） |
+| `web` | 常驻会话：拉起内核与本地网页端（页面只开关代理；`--port`、`--no-open`） |
 | `kernel status` | 查看内核版本与校验信息 |
 | `kernel install` / `kernel update` | 补装 / 升级内核（联网从 MetaCubeX 官方 release 获取） |
 | `skill` | 交互安装极简 skill：先选全局或当前项目，再选 Cursor / Claude / Codex / WorkBuddy（`skill remove` 移除） |
@@ -66,7 +69,7 @@ metactl disconnect
 | `version` | 显示工具与运行环境信息 |
 | `uninstall` | 卸载：恢复系统代理原值、删内核、移除 PATH 并删除程序目录（`--purge` 连订阅与配置一起删） |
 
-全局选项：`--json`（机器可读输出）、`--quiet`、`-v, --verbose`、`--home <目录>`（改运行态位置）、`-h, --help`。
+全局选项：`--json`（机器可读输出；`connect` / `web` / `proxy` 是交互式命令，不提供 `--json`，脚本请以退出码判断结果）、`--quiet`、`-v, --verbose`、`--home <目录>`（改运行态位置）、`-h, --help`。
 
 ```bat
 metactl skill              :: 先选全局/当前项目，再选安装到哪些智能体
@@ -93,23 +96,24 @@ metactl select 节点选择 "香港 2" --flush  # 切换后关闭旧连接，让
 metactl web
 ```
 
-启动一个只监听本机回环地址的小服务，并自动打开浏览器。页面里可以：
+启动常驻会话：拉起（或接管）内核，并在本机回环地址开一个小服务，自动打开浏览器。页面里可以：
 
-- 看内核 / 系统代理 / 分流模式 / 端口状态，一键连接或断开
-- 启停内核、切换 `Selector` 策略组节点（切换时会关闭旧连接）
+- 看内核 / 系统代理 / 分流模式 / 端口状态，开/关系统代理
+- 切换 `Selector` 策略组节点（切换时会关闭旧连接）
 - 节点延迟测速，结果会标在候选节点旁
 - 查看活跃连接，并关闭单条或全部
 - 切换运行时分流模式：规则 / 全局 / 直连
 
 其它说明：
 
+- 内核随网页进程运行；页面不提供启停内核入口
 - 地址里带一次性令牌，所有接口都要带令牌才能调用，浏览器里的恶意页面调不动
 - 端口默认取配置文件里的 `webPort`，用 `--port <端口>` 临时换；`--no-open` 不自动开浏览器
-- 按 `Ctrl+C` 停止服务
+- 按 `Ctrl+C` 停止服务：关闭网页、收系统代理并停止内核
 
 ## 系统代理
 
-改的是当前用户的 `HKCU\...\Internet Settings` 三个键，无需管理员。内核未运行时 `proxy on` 会拒绝执行，避免把流量指向不存在的端口。
+改的是当前用户的 `HKCU\...\Internet Settings` 三个键，无需管理员。代理是会话级资源：`proxy on` / `connect` / `web` 退出时会尽量收干净。内核未运行时 `proxy on` 会拒绝执行，避免把流量指向不存在的端口。
 
 Node、curl、git 等默认**不读** Windows 系统代理。验证可用浏览器，或：
 

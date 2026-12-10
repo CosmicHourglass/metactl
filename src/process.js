@@ -88,7 +88,10 @@ function clearPid(p) {
 }
 
 // PID 复用防护：进程存在 + 映像名是 mihomo.exe + 实例指纹一致，三重核对。
-function status(ctx) {
+// opts.skipImageCheck：跳过 tasklist（本机实测常近 1s）。停内核等热路径用；
+// 仍保留 pid 存活探测与 instanceId 核对。
+function status(ctx, opts) {
+  const o = opts || {};
   const { p, migration } = ctx;
   const rec = readJson(p.pidJson, null);
   if (!rec || !Number.isInteger(rec.pid) || rec.pid <= 0) {
@@ -98,6 +101,23 @@ function status(ctx) {
   try { process.kill(rec.pid, 0); alive = true; }
   catch (e) { alive = e && e.code === 'EPERM'; }
   if (!alive) { clearPid(p); return { running: false, reason: 'pid-dead' }; }
+
+  if (rec.instanceId && migration && migration.instanceId && rec.instanceId !== migration.instanceId) {
+    clearPid(p);
+    return { running: false, reason: 'foreign-pid' };
+  }
+
+  if (o.skipImageCheck) {
+    return {
+      running: true,
+      unverified: true,
+      pid: rec.pid,
+      startedAt: rec.startedAt || null,
+      imageName: rec.imageName || null,
+      configSha256: rec.configSha256 || null,
+      instanceId: rec.instanceId || null,
+    };
+  }
 
   const im = imageNameOf(rec.pid);
   if (!im.ok) {
@@ -118,10 +138,6 @@ function status(ctx) {
   if (!im.image || knownImages.indexOf(String(im.image).toLowerCase()) < 0) {
     clearPid(p);
     return { running: false, reason: 'pid-reused', image: im.image };
-  }
-  if (rec.instanceId && migration && migration.instanceId && rec.instanceId !== migration.instanceId) {
-    clearPid(p);
-    return { running: false, reason: 'foreign-pid' };
   }
   return {
     running: true,
@@ -270,28 +286,59 @@ async function start(ctx) {
 
 async function stop(ctx) {
   const { p } = ctx;
-  const st = status(ctx);
+  // 停内核热路径：跳过 tasklist（约 1s），pid 文件 + kill(0) + instanceId 足够
+  const st = status(ctx, { skipImageCheck: true });
   if (!st.running) {
     clearPid(p);
     return { stopped: false, reason: st.reason };
   }
-  const r = runSync('taskkill.exe', ['/PID', String(st.pid), '/T', '/F']);
-  if (r.code !== 0) {
-    fail('E_STOP_FAILED', `终止进程失败 (PID ${st.pid})`,
-      '可手动在任务管理器结束 mihomo-metactl.exe，或查看 .runtime/logs/metactl.log');
+
+  // 优先 process.kill：免掉再起一个 taskkill.exe（本机实测约 1s）。
+  // 禁止对自身发 kill，避免测试/同进程场景自杀。
+  let sent = false;
+  if (st.pid !== process.pid) {
+    try {
+      process.kill(st.pid);
+      sent = true;
+    } catch (e) {
+      if (e && e.code === 'ESRCH') {
+        clearPid(p);
+        return { stopped: true, pid: st.pid };
+      }
+    }
   }
+  if (!sent) {
+    const r = runSync('taskkill.exe', ['/PID', String(st.pid), '/T', '/F']);
+    if (r.code !== 0) {
+      fail('E_STOP_FAILED', `终止进程失败 (PID ${st.pid})`,
+        '可手动在任务管理器结束 mihomo-metactl.exe，或查看 .runtime/logs/metactl.log');
+    }
+  }
+
   const deadline = Date.now() + PROCESS.stopWaitMs;
-  while (Date.now() < deadline) {
+  for (;;) {
     let alive = false;
     try { process.kill(st.pid, 0); alive = true; }
     catch (e) { alive = e && e.code === 'EPERM'; }
     if (!alive) break;
-    await delay(200);
+    if (Date.now() >= deadline) break;
+    await delay(50);
   }
-  // 超时仍存活：不要清 PID 记录，否则下次启动会当成「没在跑」再撞端口
+  // 超时仍存活：回退 taskkill /T 再等一轮；仍在则保留 PID 记录
   let stillAlive = false;
   try { process.kill(st.pid, 0); stillAlive = true; }
   catch (e) { stillAlive = e && e.code === 'EPERM'; }
+  if (stillAlive) {
+    runSync('taskkill.exe', ['/PID', String(st.pid), '/T', '/F']);
+    const deadline2 = Date.now() + Math.min(1000, PROCESS.stopWaitMs);
+    while (Date.now() < deadline2) {
+      let alive = false;
+      try { process.kill(st.pid, 0); alive = true; }
+      catch (e) { alive = e && e.code === 'EPERM'; }
+      if (!alive) { stillAlive = false; break; }
+      await delay(50);
+    }
+  }
   if (stillAlive) {
     fail('E_STOP_FAILED', `终止进程超时，PID ${st.pid} 仍在运行`,
       '可手动在任务管理器结束 mihomo-metactl.exe，或查看 .runtime/logs/metactl.log');

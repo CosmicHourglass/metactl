@@ -62,8 +62,8 @@ node scripts/build-bundle.js --help
 
 - 每个命令模块导出 `async run(ctx, args, opts)`，`ctx` 由 `context.create(opts)` 提供：`{ root, programRoot, installed, p, cfg, opts, migration, logger, paths, config }`。
 - **新增命令必须改三处**：`src/cli.js` 的 `COMMANDS` 映射、`DESCRIPTIONS` 描述、`program.command(...)` 装配（还要在 `test/run.js` 的「全部模块可加载」与「cli 装配」两个用例里补断言）。
-- 全局选项 `--home / --json / --quiet / -v` 同时挂在 program 和每个子命令上，所以 `metactl --json status` 和 `metactl status --json` 都合法。
-- `--json` 模式下 `logger.info/ok/warn` 全部静默，由各命令自己调 `logger.json(out)` 输出结构化结果；错误由 `logger.printError` 输出 `{ ok:false, error:{ code, message, hint } }`。
+- 全局选项 `--home / --json / --quiet / -v` 同时挂在 program 和每个子命令上，所以 `metactl --json status` 和 `metactl status --json` 都合法。**例外**：`connect` / `web` / `proxy`（整个命令，`on`/`off`/`fix` 都算）装配时不挂 `--json`，`session.rejectJson` 在命令入口兜底拦 `metactl --json proxy off` 这类 program 级传法——前台交互与代理开关命令没有结构化输出，脚本看退出码与人话即可；独立命令 `metactl fix --json` 不受影响。
+- `--json` 模式下走 stdout 的 `logger.info/ok/debug` 全部静默，由各命令自己调 `logger.json(out)` 输出结构化结果；但走 stderr 的 `logger.warn/err`（运行期诊断：内核报错转发、意外退出、页面操作审计）仍会实时打印——stdout 的 JSON 流水保持干净，常驻会话 `--json` 挂着也不会变成黑洞。控制台行首带 `HH:mm:ss` 时间戳（跨天自动带 `MM-dd`，`logger.stampOf`；`warn/err` 可传第二参数覆盖为事件原时刻，logtail 转发内核日志时用它传内核时间）。错误由 `logger.printError` 输出 `{ ok:false, error:{ code, message, hint } }`。
 
 ## 切换线路 / 一键连接 / 网页端
 
@@ -71,9 +71,13 @@ node scripts/build-bundle.js --help
 
 **`metactl select`**（`src/nodes.js`）：读 `/proxies` 列策略组，`PUT /proxies/{组名}` 带 `{"name":"节点名"}` 切换。只有 `Selector` 类型的组能手动切——`URLTest`/`Fallback` 由内核自动挑，对它们切换会被内核拒绝，命令层提前拦下并说明原因。切换**只影响新建立的连接**，已有连接仍走原节点。**切换不落盘**：内核一重启就回到订阅里 select 组的第一个候选（默认线路），这是明确的设计取舍，不要再往回加持久化。
 
-**`metactl connect` / `metactl disconnect`**（`src/lifecycle.js`）：把「内核 + 系统代理」合成一条命令。**顺序不可颠倒**——连接时先起内核再开代理，断开时先关代理再停内核，任何一边反了都会让代理指向一个没人监听的端口，表现为断网。断开用 `proxy.repair()` 而不是 `proxy.off()`：前者能顺带清掉「关机残留的悬空代理」，且遇到不是本工具设置的代理会保持原样不动。连接时若代理没开成，会把本次启动的内核收回去，不留半吊子状态。
+**常驻会话**（`src/session.js`）：`connect` / `web` / `proxy on` 三条前台会话互斥（`state/session.lock`），代理是会话级资源——退出即尽量 `proxy.repair`。内核可持久（`start`）或随会话（`connect`/`web`）。
 
-**`metactl web`**（`src/web.js` + `src/web-page.js`）：本地网页操作端。只监听 `127.0.0.1`，地址里带一次性令牌，所有 `/api/*` 都要带令牌才放行（浏览器里的恶意页面读不到本机地址栏里的令牌）。页面是单文件内联 HTML/CSS/JS，不引外部资源，断网可用。令牌地址用 `logger.raw()` 打印——**不落日志文件**，否则令牌就留在磁盘上了。
+**`metactl connect` / `metactl disconnect`**（`src/lifecycle.js`）：`connect` CLI 走 `hold`（connect + 阻塞 + disconnect）；`lifecycle.connect` / `disconnect` 本身仍是非阻塞短操作。**顺序不可颠倒**——连接时先起内核再开代理，断开时先关代理再停内核。断开用 `proxy.repair()` 而不是 `proxy.off()`。连接时若代理没开成，会把本次启动的内核收回去。
+
+**`metactl proxy on`**：常驻会话，要求内核已在跑；退出只收代理、不动内核。`proxy off` / `fix` 仍是短命令。
+
+**`metactl web`**（`src/web.js` + `src/web-page.js`）：常驻会话，启动即拉起/接管内核；页面只开关系统代理，不提供启停内核。只监听 `127.0.0.1`，地址里带一次性令牌。令牌地址用 `logger.raw()` 打印——**不落日志文件**。退出时关网页、`proxy.repair`、停内核。**Node 16 没有 `server.closeAllConnections()`**（18.2+ 才有），`srv.close()` 只关监听 socket，浏览器轮询的 keep-alive 连接会 ref 住事件循环——teardown 全部完成后进程仍退不出去；`web.js` 的 `startServer` 自己跟踪连接并返回 `destroyConnections()`，teardown 必须先调它再 `close()`。
 
 **`metactl env`**（`src/proxy-env.js`）：给不读系统代理的进程生成 `HTTP_PROXY` 等；`connect` / `status` 的 JSON 也带 `proxyEnv`。
 

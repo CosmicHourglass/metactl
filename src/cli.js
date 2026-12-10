@@ -36,9 +36,12 @@ const DESCRIPTIONS = catalog.descriptions();
 
 // 全局选项同时挂在 program 与每个子命令上：
 // 既支持 metactl --json status，也支持 metactl status --json。
-function addGlobals(cmd) {
+// 例外：常驻会话命令（connect / web）不挂 --json——前台交互命令没有
+// 结构化输出可给，脚本请用短命令组合（start / stop / proxy off / disconnect）。
+function addGlobals(cmd, opts) {
+  const o = opts || {};
   cmd.addOption(new Option('--home <dir>', '覆盖运行态目录（默认项目内 .runtime）'));
-  cmd.addOption(new Option('--json', '以 JSON 输出结果'));
+  if (!o.noJson) cmd.addOption(new Option('--json', '以 JSON 输出结果'));
   cmd.addOption(new Option('--quiet', '静默输出'));
   cmd.addOption(new Option('-v, --verbose', '输出调试信息'));
   return cmd;
@@ -116,7 +119,7 @@ function build() {
 
   addGlobals(program.command('connect')
     .description(DESCRIPTIONS.connect)
-    .action(makeHandler(program, 'connect')));
+    .action(makeHandler(program, 'connect')), { noJson: true });
 
   addGlobals(program.command('disconnect')
     .description(DESCRIPTIONS.disconnect)
@@ -132,13 +135,13 @@ function build() {
     .description(DESCRIPTIONS.web)
     .option('--port <port>', '网页服务端口（默认取配置文件里的 webPort）')
     .option('--no-open', '不自动打开浏览器')
-    .action(makeHandler(program, 'web')));
+    .action(makeHandler(program, 'web')), { noJson: true });
 
   addGlobals(program.command('proxy')
     .description(DESCRIPTIONS.proxy || '开启 / 恢复 / 修复 Windows 系统代理')
     .argument('<action>', 'on | off | fix')
-    .option('--force', 'off 时仅关闭代理而不恢复；fix 时强制关闭外来代理'))
-    .action(makeHandler(program, 'proxy'));
+    .option('--force', 'off 时仅关闭代理而不恢复；fix 时强制关闭外来代理')
+    .action(makeHandler(program, 'proxy')), { noJson: true });
 
   addGlobals(program.command('skill')
     .description(DESCRIPTIONS.skill)

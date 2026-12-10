@@ -97,9 +97,10 @@ async function withFakeProcess(fakeExports, fn, modulePaths) {
 // 这两个模块在文件顶层就被 require，换掉它们之后必须把这些模块重新加载，
 // 否则它们手里还握着旧引用，mock 不会生效。
 const PROC_DEPENDENTS = [
-  '../src/nodes', '../src/lifecycle', '../src/web',
+  '../src/nodes', '../src/lifecycle', '../src/session', '../src/web',
   '../src/commands/select', '../src/commands/connect', '../src/commands/disconnect',
   '../src/commands/web', '../src/commands/start', '../src/commands/restart',
+  '../src/commands/proxy',
   // web 现在直接依赖 speed / route 里的纯函数，mock process 后必须一起重载
   '../src/commands/speed', '../src/commands/route',
 ];
@@ -126,7 +127,7 @@ async function withModules(mocks, reload, fn) {
 }
 
 const quietLogger = {
-  info() {}, ok() {}, warn() {}, err() {}, debug() {}, json() {},
+  info() {}, ok() {}, warn() {}, err() {}, debug() {}, json() {}, raw() {}, audit() {},
   maskUrl: (s) => s, maskText: (s) => s,
 };
 
@@ -136,7 +137,7 @@ async function main() {
       'constants', 'errors', 'paths', 'config', 'logger', 'system', 'instance',
       'context', 'http', 'github', 'kernel', 'profile', 'yaml-patch', 'validate',
       'process', 'proxy', 'geodata', 'userpath', 'uninstall', 'cli',
-      'nodes', 'lifecycle', 'web', 'web-page',
+      'nodes', 'lifecycle', 'session', 'web', 'web-page', 'logtail',
       'proxy-env', 'command-catalog', 'skill-install',
     ]) require('../src/' + m);
     for (const c of ['init', 'kernel', 'fix', 'speed', 'route', 'select', 'connect',
@@ -273,6 +274,40 @@ async function main() {
     assert.ok(written.join('').includes('token=abc123'), '应当写到 stdout');
     const logText = fs.existsSync(p.logCli) ? fs.readFileSync(p.logCli, 'utf8') : '';
     assert.ok(!logText.includes('token=abc123'), '令牌不该进日志文件');
+  });
+
+  await t('json 模式：stdout 静默人话，stderr 诊断仍放行且带时间', () => {
+    const p = paths.createPaths(path.join(TMP, 'logger-json'));
+    paths.ensureDirs(p);
+    logger.init(p, { json: true });
+    const outs = [];
+    const errs = [];
+    const realOut = process.stdout.write;
+    const realErr = process.stderr.write;
+    process.stdout.write = (s) => { outs.push(String(s)); return true; };
+    process.stderr.write = (s) => { errs.push(String(s)); return true; };
+    try {
+      logger.info('info 行');
+      logger.ok('ok 行');
+      logger.warn('warn 行');
+      logger.err('err 行');
+      logger.audit('audit 行');
+      logger.json({ ok: true });
+    } finally {
+      process.stdout.write = realOut;
+      process.stderr.write = realErr;
+      // 还原非 json 状态，避免影响后续用例
+      logger.init(paths.createPaths(TMP), {});
+    }
+    const outText = outs.join('');
+    const errText = errs.join('');
+    assert.ok(!outText.includes('info 行'), 'json 模式 info 不进 stdout');
+    assert.ok(!outText.includes('ok 行'), 'json 模式 ok 不进 stdout');
+    assert.ok(outText.includes('{"ok":true}'), '结构化结果照常走 stdout');
+    assert.ok(errText.includes(' WARN warn 行'), 'json 模式 warn 仍走 stderr: ' + errText);
+    assert.ok(errText.includes(' ERR  err 行'), 'json 模式 err 仍走 stderr');
+    assert.ok(errText.includes(' AUD  audit 行'), 'json 模式页面审计仍走 stderr');
+    assert.ok(/\d{2}:\d{2}:\d{2}/.test(errText), 'stderr 诊断行也带时间戳');
   });
 
   await t('profile URL fragment 剔除 / UA 友好解析', () => {
@@ -479,6 +514,30 @@ async function main() {
     const webOpts = optNames('web');
     assert.ok(webOpts.includes('--port'), 'web 缺少 --port');
     assert.ok(webOpts.includes('--no-open'), 'web 缺少 --no-open');
+    // 常驻会话与 proxy 命令不挂 --json；短命令仍保留
+    assert.ok(!optNames('connect').includes('--json'), 'connect 是交互式常驻会话，不应提供 --json');
+    assert.ok(!optNames('web').includes('--json'), 'web 不应提供 --json');
+    assert.ok(!optNames('proxy').includes('--json'), 'proxy 整条命令（on/off/fix）都不提供 --json');
+    assert.ok(optNames('connect').includes('--quiet'), 'connect 仍应有 --quiet');
+    assert.ok(optNames('web').includes('--quiet'), 'web 仍应有 --quiet');
+    assert.ok(optNames('status').includes('--json'), 'status 等短命令仍应有 --json');
+    assert.ok(optNames('fix').includes('--json'), 'fix 独立命令仍应有 --json');
+  });
+
+  await t('常驻会话与 proxy 命令拒绝 --json', async () => {
+    const stubCtx = { logger: quietLogger };
+    const connectCmd = require('../src/commands/connect');
+    const webCmd = require('../src/commands/web');
+    const proxyCmd = require('../src/commands/proxy');
+    // 拒绝必须发生在任何持锁 / 起内核 / 改注册表之前，直接调 run 不会留下副作用
+    await assert.rejects(() => connectCmd.run(stubCtx, [], { json: true }),
+      (e) => e && e.code === 'E_USAGE', 'connect 应拒绝 --json');
+    await assert.rejects(() => webCmd.run(stubCtx, [], { json: true }),
+      (e) => e && e.code === 'E_USAGE', 'web 应拒绝 --json');
+    for (const action of ['on', 'off', 'fix']) {
+      await assert.rejects(() => proxyCmd.run(stubCtx, [action], { json: true }),
+        (e) => e && e.code === 'E_USAGE', 'proxy ' + action + ' 应拒绝 --json');
+    }
   });
 
   await t('postinstall：优先用随包内核，没有才回落联网下载', async () => {
@@ -1235,18 +1294,18 @@ async function main() {
       current: () => ({ enabled: true, server: '127.0.0.1:17890' }),
       isOurServer: (v, cfg) => String(v) === config.proxyServer(cfg),
     };
+    // 短命令语义落在 lifecycle；CLI connect 已改成阻塞会话
     await withModules({ '../src/process': fakeProc, '../src/proxy': fakeProxy }, PROC_DEPENDENTS, async () => {
-      const connect = require('../src/commands/connect');
+      const lifecycle = require('../src/lifecycle');
       const disconnect = require('../src/commands/disconnect');
 
-      const r = await connect.run(ctx, [], {});
+      const r = await lifecycle.connect(ctx);
       assert.strictEqual(r.connected, true);
       assert.strictEqual(r.kernel.started, true);
       assert.deepStrictEqual(order, ['start', 'proxy-on'], '必须先起内核再开代理');
 
-      // 内核已在跑时直接复用，不当成错误
       order.length = 0;
-      const again = await connect.run(ctx, [], {});
+      const again = await lifecycle.connect(ctx);
       assert.strictEqual(again.kernel.reused, true);
       assert.deepStrictEqual(order, ['proxy-on'], '已在跑就不该再 start');
 
@@ -1279,20 +1338,199 @@ async function main() {
       isOurServer: (v, cfg) => String(v) === config.proxyServer(cfg),
     };
     await withModules({ '../src/process': fakeProc, '../src/proxy': badProxy }, PROC_DEPENDENTS, async () => {
-      const connect = require('../src/commands/connect');
+      const lifecycle = require('../src/lifecycle');
       const disconnect = require('../src/commands/disconnect');
 
-      // 代理没开成：把刚起的内核收回去
-      await assert.rejects(() => connect.run(ctx, [], {}), (e) => e && e.code === 'E_PROXY_SET_FAILED');
+      await assert.rejects(() => lifecycle.connect(ctx), (e) => e && e.code === 'E_PROXY_SET_FAILED');
       assert.ok(order.includes('stop'), '代理没开成就该把内核收回去');
       assert.strictEqual(running, false);
 
-      // 代理没解除：内核保持运行，否则代理悬空会断网
       order.length = 0;
       running = true;
       await assert.rejects(() => disconnect.run(ctx, [], {}), (e) => e && e.code === 'E_REG_FAILED');
       assert.ok(!order.includes('stop'), '代理没解除就不该停内核');
       assert.strictEqual(running, true);
+    });
+  });
+
+  await t('session：互斥锁与 hold 退出会 disconnect', async () => {
+    const p = paths.createPaths(path.join(TMP, 'session-hold'));
+    paths.ensureDirs(p);
+    fs.writeFileSync(p.mihomoExe, 'stub kernel');
+    fs.writeFileSync(p.configYaml, 'mixed-port: 17890');
+    const ctx = { p, cfg: config.load(p), logger: quietLogger, migration: { instanceId: 'x' } };
+    const order = [];
+    let running = false;
+    const fakeProc = {
+      status: () => ({ running, pid: 777 }),
+      start: async () => { running = true; order.push('start'); return { pid: 777, startedAt: 'now', version: 'v' }; },
+      stop: async () => { running = false; order.push('stop'); return { stopped: true, pid: 777 }; },
+    };
+    const fakeProxy = {
+      on: () => { order.push('proxy-on'); return { server: '127.0.0.1:17890', refreshed: true }; },
+      repair: () => { order.push('proxy-off'); return { changed: true, mode: 'restored', reason: 'stale-proxy' }; },
+      current: () => ({ enabled: true, server: '127.0.0.1:17890' }),
+      isOurServer: (v, cfg) => String(v) === config.proxyServer(cfg),
+    };
+    await withModules({
+      '../src/process': fakeProc,
+      '../src/proxy': fakeProxy,
+    }, PROC_DEPENDENTS, async () => {
+      const lifecycle = require('../src/lifecycle');
+      const session = require('../src/session');
+      // 改导出方法：lifecycle / acquire 握的是同一份 exports 引用
+      const origWait = session.waitForExit;
+      const origWatch = session.watchKernel;
+      const origAlive = session.pidAlive;
+      session.waitForExit = () => ({ promise: Promise.resolve('signal'), stop() {} });
+      session.watchKernel = () => () => {};
+      try {
+        const held = await lifecycle.hold(ctx, {
+          onConnected: async (r) => {
+            assert.strictEqual(r.connected, true);
+            assert.ok(fs.existsSync(p.sessionLock), '持锁期间应有 session.lock');
+          },
+        });
+        assert.strictEqual(held.held, true);
+        assert.strictEqual(held.reason, 'signal');
+        assert.deepStrictEqual(order, ['start', 'proxy-on', 'proxy-off', 'stop']);
+        assert.ok(!fs.existsSync(p.sessionLock), '退出后应释放锁');
+
+        const otherPid = 424242;
+        session.pidAlive = (pid) => pid === otherPid || origAlive(pid);
+        paths.writeAtomic(p.sessionLock, JSON.stringify({
+          pid: otherPid, kind: 'web', startedAt: 'now', instanceId: 'x',
+        }) + '\n');
+        assert.throws(() => session.acquire(ctx, 'connect'), (e) => e && e.code === 'E_SESSION_HELD');
+        fs.rmSync(p.sessionLock, { force: true });
+      } finally {
+        session.waitForExit = origWait;
+        session.watchKernel = origWatch;
+        session.pidAlive = origAlive;
+      }
+    });
+  });
+
+  await t('proxy on：无内核拒绝；有内核则会话退出只收代理', async () => {
+    const p = paths.createPaths(path.join(TMP, 'proxy-on-session'));
+    paths.ensureDirs(p);
+    const ctx = { p, cfg: config.load(p), logger: quietLogger, migration: { instanceId: 'x' } };
+    let running = false;
+    const order = [];
+    const fakeProc = {
+      status: () => ({ running, pid: running ? 888 : null }),
+      stop: async () => { order.push('stop'); running = false; return { stopped: true, pid: 888 }; },
+    };
+    const fakeProxy = {
+      on: () => { order.push('proxy-on'); return { server: '127.0.0.1:17890', refreshed: true }; },
+      repair: () => { order.push('proxy-off'); return { changed: true, mode: 'disabled', reason: 'stale-proxy' }; },
+      off: () => ({ restored: false, disabled: true }),
+      current: () => ({ enabled: true, server: '127.0.0.1:17890' }),
+      isOurServer: (v, cfg) => String(v) === config.proxyServer(cfg),
+    };
+    await withModules({
+      '../src/process': fakeProc,
+      '../src/proxy': fakeProxy,
+    }, PROC_DEPENDENTS, async () => {
+      const proxyCmd = require('../src/commands/proxy');
+      const session = require('../src/session');
+      const origWait = session.waitForExit;
+      const origWatch = session.watchKernel;
+      session.waitForExit = () => ({ promise: Promise.resolve('signal'), stop() {} });
+      session.watchKernel = () => () => {};
+      try {
+        await assert.rejects(() => proxyCmd.run(ctx, ['on'], {}),
+          (e) => e && e.code === 'E_KERNEL_NOT_RUNNING');
+
+        running = true;
+        order.length = 0;
+        const r = await proxyCmd.run(ctx, ['on'], {});
+        assert.strictEqual(r.held, true);
+        assert.strictEqual(r.enabled, false);
+        assert.ok(r.kernel.running, 'proxy on 会话退出不应停内核');
+        assert.deepStrictEqual(order, ['proxy-on', 'proxy-off']);
+        assert.ok(!order.includes('stop'));
+      } finally {
+        session.waitForExit = origWait;
+        session.watchKernel = origWatch;
+      }
+    });
+  });
+
+  await t('logtail：只转发内核 warning/error，截断重建不回放，去重限速，stop 后静默', async () => {
+    const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+    const logtail = require('../src/logtail');
+    const p = paths.createPaths(path.join(TMP, 'logtail'));
+    paths.ensureDirs(p);
+    // 既有历史内容：启动后不应回放
+    fs.writeFileSync(p.logOut, 'time="t" level=info msg="history"\n');
+    const lines = [];
+    const stop = logtail.start({ p, logger: quietLogger }, {
+      intervalMs: 30, dedupMs: 250,
+      onLine: (level, msg, ts) => lines.push(level + '|' + ts + '|' + msg),
+    });
+    // 取出「级别 + 消息」匹配的行（中间隔着时间戳字段）
+    const pick = (level, msg) => lines.filter((l) =>
+      l.startsWith(level + '|') && l.endsWith('|' + msg));
+    try {
+      fs.appendFileSync(p.logOut, 'time="t" level=info msg="info line"\n');
+      fs.appendFileSync(p.logOut, 'time="t" level=warning msg="warn line"\n');
+      fs.appendFileSync(p.logOut, 'time="t" level=error msg="err line"\n');
+      fs.appendFileSync(p.logErr, 'panic boom\n');
+      // 半行（没有换行符）不触发转发
+      fs.appendFileSync(p.logOut, 'time="t" level=error msg="half line"');
+      await delay(150);
+      assert.ok(!lines.some((l) => l.includes('history')), '不应回放启动前的历史');
+      assert.ok(!lines.some((l) => l.includes('info line')), 'info 不转发');
+      assert.ok(!lines.some((l) => l.includes('half line')), '半行不转发');
+      const warns = pick('warning', 'warn line');
+      assert.strictEqual(warns.length, 1, 'warning 应转发: ' + lines.join(' / '));
+      assert.ok(/^\d{2}:\d{2}:\d{2}$/.test(warns[0].split('|')[1]), '应带 HH:mm:ss 时间戳');
+      assert.strictEqual(pick('error', 'err line').length, 1, 'error 应转发');
+      assert.strictEqual(pick('stderr', 'panic boom').length, 1, '裸 stderr 全量转发');
+
+      // 去重：同一消息窗口内连续出现只打第一条，窗口结束补计数
+      const before = lines.length;
+      for (let i = 0; i < 3; i++) {
+        fs.appendFileSync(p.logOut, 'time="t" level=warning msg="repeat me"\n');
+      }
+      await delay(150);
+      assert.strictEqual(pick('warning', 'repeat me').length, 1, '窗口内重复只打一条');
+      await delay(400); // 超过去重窗口，冲账补一条计数
+      assert.ok(lines.slice(before).some((l) => l.includes('又出现 2 次')), '窗口结束应有重复计数: ' + lines.join(' / '));
+
+      // 截断重建：重建瞬间的既有内容不回放，之后的新增内容照常转发
+      fs.writeFileSync(p.logOut, 'time="t" level=error msg="recreated baseline"\n');
+      await delay(150);
+      assert.ok(!lines.some((l) => l.includes('recreated baseline')), '重建时的既有内容不回放');
+      fs.appendFileSync(p.logOut, 'time="t" level=error msg="after truncate"\n');
+      await delay(150);
+      assert.strictEqual(pick('error', 'after truncate').length, 1, '重建后的新增内容要转发');
+
+      // stop 后彻底静默
+      stop();
+      fs.appendFileSync(p.logOut, 'time="t" level=error msg="after stop"\n');
+      await delay(150);
+      assert.ok(!lines.some((l) => l.includes('after stop')), 'stop 后不再转发');
+    } finally {
+      stop();
+    }
+  });
+
+  await t('watchKernel：内核死亡时回调带上死因 reason', async () => {
+    const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+    await withModules({
+      '../src/process': { status: () => ({ running: false, reason: 'pid-reused' }) },
+    }, PROC_DEPENDENTS, async () => {
+      const session = require('../src/session');
+      let deadReason = null;
+      const stopWatch = session.watchKernel({}, (r) => { deadReason = r; }, { watchMs: 20 });
+      try {
+        await delay(150);
+        assert.strictEqual(deadReason, 'pid-reused', 'onDead 应收到 status 的 reason');
+      } finally {
+        stopWatch();
+      }
     });
   });
 
@@ -1353,7 +1591,12 @@ async function main() {
         return { status: 404 };
       },
     };
-    const fakeProxy = { current: () => ({ enabled: true, server: '127.0.0.1:17890' }) };
+    let proxyEnabled = true;
+    const fakeProxy = {
+      current: () => ({ enabled: proxyEnabled, server: '127.0.0.1:17890' }),
+      on: () => { proxyEnabled = true; return { server: '127.0.0.1:17890', refreshed: true }; },
+      off: () => { proxyEnabled = false; return { restored: false, disabled: true }; },
+    };
     await withModules({ '../src/process': fakeProc, '../src/proxy': fakeProxy }, PROC_DEPENDENTS, async () => {
       const web = require('../src/web');
       const token = 'test-token-123';
@@ -1381,6 +1624,8 @@ async function main() {
         const page = await call('GET', '/');
         assert.strictEqual(page.status, 200);
         assert.ok(page.body.includes('metactl'), '应返回操作页面');
+        assert.ok(page.body.includes('开代理'), '页面应有开代理按钮');
+        assert.ok(!page.body.includes('一键连接'), '页面不应再有一键连接');
 
         // 没有令牌一律拒绝：防止本机上的网页越权调用
         const noToken = await call('GET', '/api/status');
@@ -1442,7 +1687,31 @@ async function main() {
         assert.ok(speedJ.stats.total >= 2);
         assert.ok(speedJ.results.length >= 1);
 
+        const proxyOff = await call('POST', '/api/proxy/off', {}, auth);
+        const proxyOffJ = JSON.parse(proxyOff.body);
+        assert.strictEqual(proxyOffJ.ok, true);
+        assert.strictEqual(proxyOffJ.enabled, false);
+
+        const proxyOn = await call('POST', '/api/proxy/on', {}, auth);
+        const proxyOnJ = JSON.parse(proxyOn.body);
+        assert.strictEqual(proxyOnJ.ok, true);
+        assert.strictEqual(proxyOnJ.enabled, true);
+        assert.strictEqual(proxyOnJ.server, '127.0.0.1:17890');
+
+        // 旧的连接/启停内核端点已移除
+        for (const dead of ['/api/connect', '/api/disconnect', '/api/start', '/api/stop']) {
+          const gone = await call('POST', dead, {}, auth);
+          const goneJ = JSON.parse(gone.body);
+          assert.strictEqual(goneJ.ok, false, dead + ' 应已移除');
+          assert.strictEqual(goneJ.error.code, 'E_USAGE');
+        }
+
         running = false;
+        const proxyNoKernel = await call('POST', '/api/proxy/on', {}, auth);
+        const proxyNoKernelJ = JSON.parse(proxyNoKernel.body);
+        assert.strictEqual(proxyNoKernelJ.ok, false);
+        assert.strictEqual(proxyNoKernelJ.error.code, 'E_KERNEL_NOT_RUNNING');
+
         const speedDown = await call('POST', '/api/speed', {}, auth);
         const speedDownJ = JSON.parse(speedDown.body);
         assert.strictEqual(speedDownJ.ok, false);
@@ -1517,7 +1786,11 @@ async function main() {
     for (const r of installed) {
       assert.ok(r.path.startsWith(home), '全局应写在用户目录下');
       assert.ok(fs.existsSync(r.path), '应写入 ' + r.path);
-      assert.ok(fs.readFileSync(r.path, 'utf8').includes('metactl connect --json'));
+      const text = fs.readFileSync(r.path, 'utf8');
+      assert.ok(text.includes('metactl connect'), '正文应教 metactl connect');
+      assert.ok(text.includes('metactl env --json'),
+        'connect 已无 --json，注入变量应改由 metactl env --json 提供');
+      assert.ok(!text.includes('metactl connect --json'), '正文不应再出现 metactl connect --json');
     }
     const listed = skillInstall.listTargets('global', { homedir: home });
     assert.strictEqual(listed.find((t) => t.id === 'cursor').enabled, true);

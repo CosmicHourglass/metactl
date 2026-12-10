@@ -208,7 +208,10 @@ function clearOurs(before, cfg) {
 // 断网自救：幂等、不依赖内核运行、不依赖备份文件。
 // 优先精确恢复 proxy on 前的原值；无备份则清理本工具写入的值；
 // 遇到不是本工具设置的代理默认不动（--force 也只把 ProxyEnable 置 0，保留原值）。
-function repair(ctx, force) {
+// opts.skipRefresh：会话退出路径跳过 PowerShell WinInet 刷新（冷启动常要数秒）；
+// 注册表已写对，新进程会读到；刷新失败本来也不影响结果。
+function repair(ctx, force, opts) {
+  const o = opts || {};
   const { p, cfg } = ctx;
   const before = current();
   const rec = readJson(p.proxyBackup, null);
@@ -235,11 +238,15 @@ function repair(ctx, force) {
 
   let refreshed = false;
   let refreshError = null;
-  try { refreshed = refresh(ctx); }
-  catch (e) { refreshError = (e && e.code) || 'E_UNKNOWN'; }
+  if (!o.skipRefresh) {
+    try { refreshed = refresh(ctx); }
+    catch (e) { refreshError = (e && e.code) || 'E_UNKNOWN'; }
+  }
   try { fs.rmSync(p.proxyBackup, { force: true }); } catch (_) { /* ignore */ }
-  let after = null;
-  try { after = current(); } catch (_) { after = before; }
+  let after = before;
+  if (!o.skipAfter) {
+    try { after = current(); } catch (_) { after = before; }
+  }
   return { changed: true, reason: 'stale-proxy', mode, before, after, refreshed, refreshError };
 }
 

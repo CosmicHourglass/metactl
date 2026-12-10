@@ -5,11 +5,16 @@
 // 顺序是有讲究的，颠倒任何一边都会造成断网：
 //   连接 —— 先起内核再开代理。反过来会让系统代理指向一个还没人监听的端口。
 //   断开 —— 先关代理再停内核。反过来同样会让代理悬空。
+//
+// hold 是常驻会话版：connect 后阻塞，退出时 disconnect。短命令语义仍由
+// connect / disconnect 本身提供（网页端等组合用法继续调它们）。
 
 const fs = require('fs');
 const proc = require('./process');
 const proxy = require('./proxy');
 const proxyEnv = require('./proxy-env');
+const session = require('./session');
+const logtail = require('./logtail');
 const { fail } = require('./errors');
 
 function ensureReady(p) {
@@ -101,4 +106,89 @@ async function disconnect(ctx, force) {
   };
 }
 
-module.exports = { ensureReady, startKernel, connect, disconnect };
+// 常驻会话：拉起/复用内核并开代理，前台阻塞到退出条件，再一键收干净。
+// opts.onConnected(connected) 在阻塞前调用，方便命令层先打 JSON / 人话。
+async function hold(ctx, opts) {
+  session.acquire(ctx, 'connect');
+  let torn = false;
+  let stopWatch = null;
+  let stopTail = null;
+  const teardown = async () => {
+    if (torn) return null;
+    torn = true;
+    // 最先掐断日志转发：后面收代理 / 停内核的过程没必要再进控制台
+    if (stopTail) {
+      try { stopTail(); } catch (_) { /* ignore */ }
+      stopTail = null;
+    }
+    if (stopWatch) {
+      try { stopWatch(); } catch (_) { /* ignore */ }
+      stopWatch = null;
+    }
+    let r = null;
+    // 会话退出求快：先收代理（跳过慢的 WinInet 刷新）再停内核
+    try {
+      let pr;
+      try {
+        pr = proxy.repair(ctx, false, { skipRefresh: true, skipAfter: true });
+      } catch (_) {
+        pr = { changed: false, mode: null, reason: 'repair-failed' };
+      }
+      let stopped = false;
+      let pid = null;
+      try {
+        const sr = await proc.stop(ctx);
+        stopped = !!(sr && sr.stopped);
+        pid = sr && sr.pid ? sr.pid : null;
+      } catch (_) { /* 尽量停 */ }
+      r = {
+        connected: false,
+        proxy: {
+          changed: !!pr.changed,
+          mode: pr.mode || null,
+          reason: pr.reason || null,
+          restored: pr.mode === 'restored',
+        },
+        kernel: { running: false, stopped, pid },
+      };
+    } catch (_) { /* 尽量收；原始错误由外层处理 */ }
+    session.release(ctx);
+    return r;
+  };
+
+  try {
+    const connected = await connect(ctx);
+    // 连上即开始转发内核 warning/error 到控制台；历史日志不回放
+    stopTail = logtail.start(ctx);
+    if (opts && typeof opts.onConnected === 'function') {
+      await opts.onConnected(connected);
+    }
+
+    const waiter = session.waitForExit({
+      onSignal: (reason) => {
+        if (opts && typeof opts.onStopping === 'function') opts.onStopping(reason);
+      },
+    });
+    stopWatch = session.watchKernel(ctx, (reason) => {
+      // 内核意外死亡：先收代理，再唤醒阻塞，避免悬空。
+      // 死因立刻打出来：pid-reused（PID 被复用，内核其实早死了）和
+      // pid-dead（进程刚退出）在排查时是两种完全不同的病。
+      try { proxy.repair(ctx, false); } catch (_) { /* ignore */ }
+      try {
+        if (ctx && ctx.logger) {
+          ctx.logger.warn(`内核进程已退出${reason ? ` (${reason})` : ''}，正在断开`);
+        }
+      } catch (_) { /* ignore */ }
+      waiter.stop('kernel-dead');
+    });
+
+    const reason = await waiter.promise;
+    const disconnected = await teardown();
+    return { connected, disconnected, reason, held: true };
+  } catch (e) {
+    await teardown();
+    throw e;
+  }
+}
+
+module.exports = { ensureReady, startKernel, connect, disconnect, hold };

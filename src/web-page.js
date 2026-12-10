@@ -182,8 +182,8 @@ select{
 
   <section class="hero">
     <div class="lead">
-      <h2>连接与分流</h2>
-      <p>先连上内核与系统代理，再按需切换节点或分流模式。</p>
+      <h2>分流与代理</h2>
+      <p>内核随网页会话运行，关闭网页进程即停止内核；本页只开关系统代理。</p>
     </div>
     <div class="seg" id="mode-seg" role="group" aria-label="分流模式">
       <button type="button" data-mode="rule" aria-pressed="false">规则</button>
@@ -200,10 +200,8 @@ select{
   </section>
 
   <section class="toolbar">
-    <button id="b-connect" class="primary">一键连接</button>
-    <button id="b-disconnect">一键断开</button>
-    <button id="b-start" class="ghost">启动内核</button>
-    <button id="b-stop" class="ghost">停止内核</button>
+    <button id="b-proxy-on" class="primary">开代理</button>
+    <button id="b-proxy-off">关代理</button>
     <button id="b-speed">测速</button>
     <button id="b-refresh" class="ghost">刷新</button>
   </section>
@@ -587,17 +585,11 @@ select{
     });
   }
 
-  document.getElementById('b-connect').onclick = function(){
-    action('/api/connect', {}, '连接', this);
+  document.getElementById('b-proxy-on').onclick = function(){
+    action('/api/proxy/on', {}, '开代理', this);
   };
-  document.getElementById('b-disconnect').onclick = function(){
-    action('/api/disconnect', {}, '断开', this);
-  };
-  document.getElementById('b-start').onclick = function(){
-    action('/api/start', {}, '启动内核', this);
-  };
-  document.getElementById('b-stop').onclick = function(){
-    action('/api/stop', {}, '停止内核', this);
+  document.getElementById('b-proxy-off').onclick = function(){
+    action('/api/proxy/off', {}, '关代理', this);
   };
   document.getElementById('b-refresh').onclick = function(){ refresh(); };
   document.getElementById('b-speed').onclick = function(){ runSpeed(); };

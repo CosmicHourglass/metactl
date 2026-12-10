@@ -16,7 +16,7 @@ async function run(ctx) {
   logger.json(out);
   logger.ok(`内核已启动 PID ${rec.pid}${rec.version ? ` (${rec.version})` : ''}`);
   logger.info(`控制器 ${cfg.ports.externalController}，代理端口 ${cfg.ports.mixedPort}`);
-  logger.info('系统代理未自动开启，如需全局代理请执行 metactl proxy on（或 metactl connect 一条命令连上）');
+  logger.info('系统代理未自动开启；开代理：metactl proxy on（前台会话，Ctrl+C 只关代理）或 metactl connect（一键会话）');
   return out;
 }
 

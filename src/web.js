@@ -1,7 +1,7 @@
 'use strict';
 
 // 本地网页操作端：在回环地址上开一个 HTTP 服务，用浏览器完成日常操作
-// （看状态、切节点、连接、断开）。
+// （看状态、切节点、开关系统代理）。内核生命周期归 metactl web 常驻会话。
 //
 // 安全约束：
 //   - 只监听 127.0.0.1，不对外暴露，也不提供改成外网地址的选项
@@ -14,7 +14,6 @@ const { spawn } = require('child_process');
 const proc = require('./process');
 const proxy = require('./proxy');
 const nodes = require('./nodes');
-const lifecycle = require('./lifecycle');
 const speed = require('./commands/speed');
 const route = require('./commands/route');
 const { PAGE } = require('./web-page');
@@ -235,6 +234,8 @@ async function setMode(ctx, body) {
     fail('E_WEB_FAILED', '切换分流模式失败' + (detail ? '：' + detail : ''),
       '请确认内核仍在运行后重试');
   }
+  // 页面操作留痕：模式切换影响所有流量的走向，排查「怎么走错线了」时这是关键线索
+  try { ctx.logger.audit(`页面操作: 分流模式 → ${mode}`); } catch (_) { /* ignore */ }
   return { ok: true, mode };
 }
 
@@ -255,25 +256,31 @@ async function handleApi(ctx, pathname, req, body) {
     // 网页切换默认 flush，避免「切了浏览器还走旧节点」的错觉
     const flush = !(body && body.flush === false);
     const r = await nodes.switchNode(ctx, group, node, { flush });
+    // 页面操作留痕：CLI select 有自己的输出，页面切换此前毫无痕迹，排查「走错节点」全靠这条
+    try { ctx.logger.audit(`页面操作: 切换节点 ${group} → ${node}`); } catch (_) { /* ignore */ }
     return { ok: true, selected: r };
   }
 
-  if (pathname === '/api/connect' && req.method === 'POST') {
-    return Object.assign({ ok: true }, await lifecycle.connect(ctx));
+  // 网页会话已拥有内核：页面只开关系统代理，不提供启停内核 / 一键连接
+  if (pathname === '/api/proxy/on' && req.method === 'POST') {
+    if (!proc.status(ctx).running) {
+      fail('E_KERNEL_NOT_RUNNING', '内核未运行，不能开启系统代理',
+        '请重启 metactl web 会话，或先执行 metactl start');
+    }
+    const r = proxy.on(ctx, { silent: true });
+    try { ctx.logger.audit(`页面操作: 开启系统代理 -> ${r.server}`); } catch (_) { /* ignore */ }
+    return { ok: true, enabled: true, server: r.server, refreshed: r.refreshed };
   }
 
-  if (pathname === '/api/disconnect' && req.method === 'POST') {
-    return Object.assign({ ok: true }, await lifecycle.disconnect(ctx, false));
-  }
-
-  if (pathname === '/api/start' && req.method === 'POST') {
-    const r = await lifecycle.startKernel(ctx);
-    return { ok: true, kernel: r };
-  }
-
-  if (pathname === '/api/stop' && req.method === 'POST') {
-    const r = await proc.stop(ctx);
-    return { ok: true, stopped: !!r.stopped, pid: r.pid || null };
+  if (pathname === '/api/proxy/off' && req.method === 'POST') {
+    const r = proxy.off(ctx, false);
+    try { ctx.logger.audit('页面操作: 关闭系统代理'); } catch (_) { /* ignore */ }
+    return {
+      ok: true,
+      enabled: false,
+      restored: !!r.restored,
+      disabled: !!r.disabled,
+    };
   }
 
   if (pathname === '/api/speed' && req.method === 'POST') {
@@ -375,6 +382,22 @@ async function startServer(ctx, options) {
   const token = crypto.randomBytes(16).toString('hex');
   const server = http.createServer(makeHandler(ctx, token));
 
+  // Node 16 没有 server.closeAllConnections()（18.2+ 才有），srv.close() 只关
+  // 监听 socket，浏览器轮询的 keep-alive 连接会 ref 住事件循环——会话收尾
+  // 全部完成后进程仍然退不出去，表现成「Ctrl+C 关不掉」。这里自己跟踪连接，
+  // teardown 用 destroyConnections() 掐断，Node 16/18 都管用。
+  const sockets = new Set();
+  server.on('connection', (s) => {
+    sockets.add(s);
+    s.on('close', () => sockets.delete(s));
+  });
+  function destroyConnections() {
+    for (const s of sockets) {
+      try { s.destroy(); } catch (_) { /* 尽量掐 */ }
+    }
+    sockets.clear();
+  }
+
   await new Promise((resolve, reject) => {
     const onError = (e) => {
       // fail() 是抛异常的，事件回调里抛会变成未捕获异常，必须转成 reject
@@ -401,6 +424,7 @@ async function startServer(ctx, options) {
     port,
     host: HOST,
     url: 'http://' + HOST + ':' + port + '/?token=' + token,
+    destroyConnections,
   };
 }
 

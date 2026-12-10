@@ -8,21 +8,47 @@ description: >-
 
 # metactl
 
-Windows 专用。任务需要出网时开代理，结束后关；不要把精力花在代理细节上。
+Windows 专用。任务需要出网时开代理；代理只随会话存在，结束后会自动收。
+常驻会话命令（`connect` / `web` / `proxy on`）不提供 `--json`，输出是人话；
+需要结构化数据时改用短命令的 `--json`。
 
-## 开启代理
+## 开启代理（推荐）
 
 ```bat
-metactl connect --json
+metactl connect
 ```
 
-把返回里的 `proxyEnv`（`httpProxy` / `httpsProxy` / `allProxy` / `noProxy`）注入当前环境（如 `HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY`、`NO_PROXY`），再继续原任务。
+这是常驻会话：启动内核并开系统代理，命令会阻塞。正常退出（Ctrl+C / 中断
+命令）会自动关闭代理并停止内核；被硬杀留下残留时走下方兜底关闭。
 
-## 关闭代理
+不读系统代理的进程（Node / curl / git 等）需要环境变量时，另开终端执行：
+
+```bat
+metactl env --json
+```
+
+把返回里的 `httpProxy` / `httpsProxy` / `allProxy` / `noProxy` 注入当前
+环境，再继续原任务。
+
+## 内核持久、代理随会话
+
+```bat
+metactl start --json
+metactl proxy on
+```
+
+`proxy on` 也是前台会话：退出只关代理，内核继续跑。内核未运行时
+`proxy on` 会失败。
+
+## 兜底关闭
+
+硬杀或异常残留时：
 
 ```bat
 metactl disconnect --json
 ```
+
+或 `metactl fix --json`（救网）。
 
 ## 更多
 

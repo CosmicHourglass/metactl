@@ -30,6 +30,20 @@ function init(p, opts) {
   return api;
 }
 
+function pad2(n) { return String(n).length < 2 ? '0' + n : String(n); }
+
+// 控制台时间戳：今天只打 HH:mm:ss；不是今天带 MM-dd，跨天回看不歧义。
+// 文件日志（writeLog）已有完整 ISO 时间戳，控制台保持简短。
+function stampOf(input) {
+  const d = input instanceof Date ? input : new Date(input);
+  const n = isNaN(d.getTime()) ? new Date() : d;
+  const hms = `${pad2(n.getHours())}:${pad2(n.getMinutes())}:${pad2(n.getSeconds())}`;
+  const now = new Date();
+  const sameDay = n.getFullYear() === now.getFullYear()
+    && n.getMonth() === now.getMonth() && n.getDate() === now.getDate();
+  return sameDay ? hms : `${pad2(n.getMonth() + 1)}-${pad2(n.getDate())} ${hms}`;
+}
+
 function writeLog(line) {
   if (!ctx || !ctx.p) return;
   try {
@@ -38,22 +52,32 @@ function writeLog(line) {
   } catch (_) { /* 日志失败不影响主流程 */ }
 }
 
-function emit(stream, prefix, msg) {
+function emit(stream, prefix, msg, ts) {
   const safe = maskText(msg);
   writeLog(prefix + ' ' + safe);
   if (ctx && ctx.opts.quiet) return;
-  if (ctx && ctx.opts.json) return; // json 模式由命令自身输出结构化结果
-  (stream || process.stdout).write(prefix + safe + '\n');
+  // json 模式：stdout 只留结构化结果，info/ok/debug 全静默；
+  // 但 warn/err 走 stderr，是运行期诊断（内核报错、意外退出、页面审计），
+  // 静默的话常驻会话 --json 挂着就是黑洞。stderr 不污染 stdout 的 JSON 流水，
+  // 脚本照常解析，人还能看到出事了。
+  if (ctx && ctx.opts.json && stream !== process.stderr) return;
+  // 控制台行带时间戳；ts 是可覆盖的「事件原时刻」（logtail 转发内核日志时传内核时间）。
+  // 文件日志里 writeLog 已有完整 ISO 时间戳，这里保持简短。
+  (stream || process.stdout).write((ts || stampOf(new Date())) + ' ' + prefix + safe + '\n');
 }
 
 const api = {
   registerSecret, maskText, maskUrl,
-  init, writeLog,
-  info: (m) => emit(process.stdout, '', m),
-  ok: (m) => emit(process.stdout, '  OK  ', m),
-  warn: (m) => emit(process.stderr, ' WARN ', m),
-  err: (m) => emit(process.stderr, ' ERR  ', m),
-  debug: (m) => { if (ctx && ctx.opts.verbose) emit(process.stdout, ' DBG  ', m); },
+  init, writeLog, stampOf,
+  info: (m, ts) => emit(process.stdout, '', m, ts),
+  ok: (m, ts) => emit(process.stdout, '  OK  ', m, ts),
+  warn: (m, ts) => emit(process.stderr, ' WARN ', m, ts),
+  err: (m, ts) => emit(process.stderr, ' ERR  ', m, ts),
+  // 操作审计：页面上的开关代理 / 切节点等操作回显。走 stderr 而不是 ok 的
+  // stdout——json 模式下仍要实时可见（常驻会话的排查线索），同时不污染
+  // stdout 的结构化输出。WARN/ERR 是坏消息的语义，审计不该借用。
+  audit: (m, ts) => emit(process.stderr, ' AUD  ', m, ts),
+  debug: (m, ts) => { if (ctx && ctx.opts.verbose) emit(process.stdout, ' DBG  ', m, ts); },
   // 供命令输出机器可读结果（json 模式有效）
   json(obj) { if (ctx && ctx.opts.json) process.stdout.write(JSON.stringify(obj) + '\n'); },
   // 直接写 stdout，但不落日志文件。给含一次性令牌之类的地址用：
@@ -71,7 +95,7 @@ const api = {
     if (ctx && ctx.opts.json) {
       process.stdout.write(JSON.stringify({ ok: false, error: { code, message: msg, hint } }) + '\n');
     } else {
-      process.stderr.write(`错误 [${code}]: ${msg}\n`);
+      process.stderr.write(`${stampOf(new Date())} 错误 [${code}]: ${msg}\n`);
       if (hint) process.stderr.write(`提示: ${hint}\n`);
       if (ctx && ctx.opts.verbose && err && err.stack) process.stderr.write(maskText(err.stack) + '\n');
     }
