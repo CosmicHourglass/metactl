@@ -75,6 +75,12 @@ node scripts/build-bundle.js --help
 
 **`metactl web`**（`src/web.js` + `src/web-page.js`）：本地网页操作端。只监听 `127.0.0.1`，地址里带一次性令牌，所有 `/api/*` 都要带令牌才放行（浏览器里的恶意页面读不到本机地址栏里的令牌）。页面是单文件内联 HTML/CSS/JS，不引外部资源，断网可用。令牌地址用 `logger.raw()` 打印——**不落日志文件**，否则令牌就留在磁盘上了。
 
+**`metactl env`**（`src/proxy-env.js`）：给不读系统代理的进程生成 `HTTP_PROXY` 等；`connect` / `status` 的 JSON 也带 `proxyEnv`。
+
+**`metactl skill`**（`src/skill-install.js`）：交互先选范围（`global` 用户主目录 / `project` 当前工作目录），再选智能体；`metactl skill remove` 同理。四通道相对根目录：`cursor`→`.cursor/skills`，`claude`→`.claude/skills`，`codex`→全局 `.codex/skills`、项目 `.agents/skills`，`workbuddy`→`.workbuddy/skills`。非交互可用 `--scope` + `--to`。内置正文在 `skills/metactl/SKILL.md`（只教开/关代理）。不在 postinstall / 卸载时自动处理。
+
+**`metactl help`**（`src/command-catalog.js`）：产品级命令速查，短说明与 `cli.js` 装配同源；与 commander 的 `-h/--help` 并存。
+
 ## 错误与退出码
 
 `src/errors.js` 的 `AppError(code, message, hint, cause)`；`code → 退出码` 映射表在 `errors.js` 的 `CODE_EXIT`，语义常量在 `constants.js` 的 `EXIT`（如 `E_PORT_IN_USE → 17`、`E_NOT_INITIALIZED → 11`）。抛错统一用 `fail(code, msg, hint, cause)`；包装原生异常时用 `wrap(...)`。

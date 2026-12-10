@@ -137,11 +137,11 @@ async function main() {
       'context', 'http', 'github', 'kernel', 'profile', 'yaml-patch', 'validate',
       'process', 'proxy', 'geodata', 'userpath', 'uninstall', 'cli',
       'nodes', 'lifecycle', 'web', 'web-page',
-      'proxy-env',
+      'proxy-env', 'command-catalog', 'skill-install',
     ]) require('../src/' + m);
     for (const c of ['init', 'kernel', 'fix', 'speed', 'route', 'select', 'connect',
       'disconnect', 'env', 'web', 'start', 'stop', 'restart', 'status', 'test', 'version',
-      'proxy', 'uninstall']) {
+      'proxy', 'skill', 'help', 'uninstall']) {
       require('../src/commands/' + c);
     }
   });
@@ -468,12 +468,14 @@ async function main() {
     for (const o of ['--force', '--arch', '--compatible', '--mirror']) {
       assert.ok(kernelOpts.includes(o), 'kernel 缺少选项 ' + o);
     }
-    for (const n of ['select', 'connect', 'disconnect', 'env', 'web']) {
+    for (const n of ['select', 'connect', 'disconnect', 'env', 'web', 'skill', 'help']) {
       assert.ok(names.includes(n), '缺少命令 ' + n);
     }
     assert.ok(optNames('disconnect').includes('--force'), 'disconnect 缺少 --force');
     assert.ok(optNames('select').includes('--flush'), 'select 缺少 --flush');
     assert.ok(optNames('env').includes('--shell'), 'env 缺少 --shell');
+    assert.ok(optNames('skill').includes('--to'), 'skill 缺少 --to');
+    assert.ok(optNames('skill').includes('--scope'), 'skill 缺少 --scope');
     const webOpts = optNames('web');
     assert.ok(webOpts.includes('--port'), 'web 缺少 --port');
     assert.ok(webOpts.includes('--no-open'), 'web 缺少 --no-open');
@@ -1479,6 +1481,88 @@ async function main() {
     assert.ok(ps.includes("$env:HTTP_PROXY='http://127.0.0.1:17890'"));
     const cmd = proxyEnv.formatShell(env, 'cmd');
     assert.ok(cmd.includes('set HTTP_PROXY=http://127.0.0.1:17890'));
+  });
+
+  await t('command-catalog：与 help 同源且含关键命令', () => {
+    const catalog = require('../src/command-catalog');
+    const names = catalog.list().map((c) => c.name);
+    for (const n of ['connect', 'disconnect', 'env', 'skill', 'help', 'status']) {
+      assert.ok(names.includes(n), 'catalog 缺少 ' + n);
+    }
+    const desc = catalog.descriptions();
+    assert.strictEqual(desc.connect, catalog.list().find((c) => c.name === 'connect').summary);
+  });
+
+  await t('skill-install：全局与项目范围安装移除', () => {
+    const skillInstall = require('../src/skill-install');
+    const home = path.join(TMP, 'skill-home');
+    const project = path.join(TMP, 'skill-project');
+    const programRoot = path.resolve(__dirname, '..');
+    assert.ok(fs.existsSync(skillInstall.resolveSource(programRoot)));
+    assert.deepStrictEqual(skillInstall.TARGET_IDS.slice().sort(),
+      ['claude', 'codex', 'cursor', 'workbuddy'].sort());
+
+    let threw = false;
+    try { skillInstall.normalizeIds(['nope']); } catch (e) {
+      threw = true;
+      assert.strictEqual(e.code, 'E_SKILL_BAD_TARGET');
+    }
+    assert.ok(threw, '非法通道应失败');
+
+    const installed = skillInstall.install(['cursor', 'workbuddy'], {
+      programRoot, scope: 'global', homedir: home,
+    });
+    assert.strictEqual(installed.length, 2);
+    assert.strictEqual(installed[0].scope, 'global');
+    for (const r of installed) {
+      assert.ok(r.path.startsWith(home), '全局应写在用户目录下');
+      assert.ok(fs.existsSync(r.path), '应写入 ' + r.path);
+      assert.ok(fs.readFileSync(r.path, 'utf8').includes('metactl connect --json'));
+    }
+    const listed = skillInstall.listTargets('global', { homedir: home });
+    assert.strictEqual(listed.find((t) => t.id === 'cursor').enabled, true);
+    assert.strictEqual(listed.find((t) => t.id === 'claude').enabled, false);
+    assert.strictEqual(listed.find((t) => t.id === 'workbuddy').restartHint, true);
+
+    const proj = skillInstall.install(['cursor', 'codex'], {
+      programRoot, scope: 'project', projectRoot: project,
+    });
+    assert.strictEqual(proj.length, 2);
+    assert.ok(proj[0].path.includes(path.join('.cursor', 'skills', 'metactl')));
+    // Codex 项目级走 .agents/skills
+    assert.ok(proj.find((r) => r.id === 'codex').path.includes(path.join('.agents', 'skills', 'metactl')));
+    assert.ok(fs.existsSync(proj[0].path));
+    assert.strictEqual(
+      skillInstall.listTargets('project', { projectRoot: project }).find((t) => t.id === 'cursor').enabled,
+      true);
+    // 项目安装不影响全局列表之外的另一范围
+    assert.strictEqual(
+      skillInstall.listTargets('global', { homedir: home }).find((t) => t.id === 'codex').enabled,
+      false);
+
+    const all = skillInstall.install(['all'], { programRoot, scope: 'global', homedir: home });
+    assert.strictEqual(all.length, 4);
+
+    const removed = skillInstall.remove(['codex'], { scope: 'global', homedir: home });
+    assert.strictEqual(removed[0].enabled, false);
+    assert.ok(!fs.existsSync(removed[0].path));
+    assert.strictEqual(
+      skillInstall.listTargets('global', { homedir: home }).find((t) => t.id === 'codex').enabled,
+      false);
+  });
+
+  await t('skill 命令：非交互无 --to 应失败；默认动作为 install', async () => {
+    const skillCmd = require('../src/commands/skill');
+    const ctx = {
+      programRoot: path.resolve(__dirname, '..'),
+      logger: quietLogger,
+    };
+    await assert.rejects(
+      () => skillCmd.run(ctx, [], { json: true }),
+      (e) => e && e.code === 'E_USAGE');
+    await assert.rejects(
+      () => skillCmd.run(ctx, ['nope'], {}),
+      (e) => e && e.code === 'E_USAGE');
   });
 
   await t('UA 跟随 package.json 版本', () => {

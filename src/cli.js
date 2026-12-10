@@ -4,6 +4,7 @@ const { Command, Option } = require('commander');
 const pkg = require('../package.json');
 const logger = require('./logger');
 const context = require('./context');
+const catalog = require('./command-catalog');
 const { toExitCode } = require('./errors');
 const { EXIT } = require('./constants');
 
@@ -25,28 +26,13 @@ const COMMANDS = {
   restart: require('./commands/restart'),
   status: require('./commands/status'),
   proxy: require('./commands/proxy'),
+  skill: require('./commands/skill'),
+  help: require('./commands/help'),
   uninstall: require('./commands/uninstall'),
 };
 
-const DESCRIPTIONS = {
-  version: '显示工具、Node 与运行态目录信息',
-  test: '自检运行态（内核/配置/端口/控制器）',
-  init: '添加订阅：拉取订阅、生成并校验配置',
-  kernel: '查看 / 补装 / 升级 mihomo 官方内核',
-  fix: '断网自救：清除关机残留的 metactl 系统代理，一键恢复上网',
-  speed: '节点延迟测速：全量节点按延迟排行（需内核正在运行）',
-  route: '查看当前代理路线：系统代理、分流模式、策略组选中与连接命中的规则',
-  select: '切换线路：查看策略组、查看候选节点、把某组切到指定节点',
-  connect: '一键连接：启动内核并开启系统代理',
-  disconnect: '一键断开：关闭系统代理并停止内核',
-  env: '输出代理环境变量（HTTP_PROXY 等），供不读系统代理的进程注入',
-  web: '开启本地网页操作端（浏览器里切节点、连接与断开）',
-  start: '启动内核（不自动开启系统代理）',
-  stop: '停止内核（不自动关闭系统代理）',
-  restart: '重启内核（系统代理设置保持不变）',
-  status: '查看内核、进程、控制器与系统代理状态',
-  uninstall: '卸载 metactl：恢复系统代理、删内核、移除 PATH 并删除程序目录',
-};
+// 短说明与 help 同源，避免装配与速查漂移
+const DESCRIPTIONS = catalog.descriptions();
 
 // 全局选项同时挂在 program 与每个子命令上：
 // 既支持 metactl --json status，也支持 metactl status --json。
@@ -83,6 +69,8 @@ function build() {
     .version(pkg.version, '-V, --version');
   program.enablePositionalOptions();
   program.exitOverride();
+  // 关掉 commander 默认 help 子命令，改用产品级 metactl help 速查；-h/--help 仍保留
+  program.addHelpCommand(false);
   addGlobals(program);
 
   addGlobals(program.command('init')
@@ -147,10 +135,23 @@ function build() {
     .action(makeHandler(program, 'web')));
 
   addGlobals(program.command('proxy')
-    .description('开启 / 恢复 / 修复 Windows 系统代理')
+    .description(DESCRIPTIONS.proxy || '开启 / 恢复 / 修复 Windows 系统代理')
     .argument('<action>', 'on | off | fix')
     .option('--force', 'off 时仅关闭代理而不恢复；fix 时强制关闭外来代理'))
     .action(makeHandler(program, 'proxy'));
+
+  addGlobals(program.command('skill')
+    .description(DESCRIPTIONS.skill)
+    .argument('[action]', '省略则交互安装；remove 为交互移除', 'install')
+    .option('--scope <scope>', '非交互范围：global（全局）或 project（当前项目）')
+    .option('--to <target>', '非交互通道：cursor|claude|codex|workbuddy|all（可重复）',
+      (v, prev) => { prev.push(v); return prev; }, []))
+    .action(makeHandler(program, 'skill'));
+
+  // 产品级速查；保留 commander 自带的 -h/--help 用法说明
+  addGlobals(program.command('help')
+    .description(DESCRIPTIONS.help)
+    .action(makeHandler(program, 'help')));
 
   addGlobals(program.command('uninstall')
     .description(DESCRIPTIONS.uninstall)

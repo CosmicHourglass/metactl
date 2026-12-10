@@ -8,6 +8,8 @@
 - `select --flush`：切换节点后关闭已有连接
 - 测试支持按关键字过滤：`node test/run.js env`
 - 网页端：节点测速、活跃连接查看/关闭、运行时分流模式切换；明暗主题与布局重做
+- 极简 `skills/metactl/SKILL.md`（只教开/关代理）与 `metactl skill`（先选全局/当前项目，再选 Cursor/Claude/Codex/WorkBuddy；`skill remove` 移除；脚本可用 `--scope` / `--to`）
+- `metactl help`：完整命令速查（与 CLI 描述同源；`--json`）
 
 ### Fixed
 - `restart` 启动失败时恢复悬空系统代理

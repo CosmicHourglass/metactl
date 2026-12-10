@@ -60,11 +60,19 @@ metactl disconnect
 | `web` | 开启本地网页操作端：状态、连接/断开、切节点、测速、活跃连接、分流模式（`--port <端口>`、`--no-open`） |
 | `kernel status` | 查看内核版本与校验信息 |
 | `kernel install` / `kernel update` | 补装 / 升级内核（联网从 MetaCubeX 官方 release 获取） |
+| `skill` | 交互安装极简 skill：先选全局或当前项目，再选 Cursor / Claude / Codex / WorkBuddy（`skill remove` 移除） |
+| `help` | 完整命令速查（短说明；`--json`） |
 | `test` | 自检运行态（内核、配置、端口、控制器） |
 | `version` | 显示工具与运行环境信息 |
 | `uninstall` | 卸载：恢复系统代理原值、删内核、移除 PATH 并删除程序目录（`--purge` 连订阅与配置一起删） |
 
 全局选项：`--json`（机器可读输出）、`--quiet`、`-v, --verbose`、`--home <目录>`（改运行态位置）、`-h, --help`。
+
+```bat
+metactl skill              :: 先选全局/当前项目，再选安装到哪些智能体
+metactl skill remove       :: 同样交互选择范围与智能体后移除
+metactl help
+```
 
 ## 切换线路
 

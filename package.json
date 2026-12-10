@@ -17,6 +17,7 @@
     "bin/",
     "src/",
     "scripts/",
+    "skills/",
     "assets/",
     "metactl.cmd",
     "README.md"

@@ -60,6 +60,16 @@ function collect() {
       if (e.isFile() && e.name.endsWith('.js')) files.push(path.join(scriptsDir, e.name));
     }
   }
+  // 内置 skill 正文也会进包装，同样不得写死本机路径
+  const skillsDir = path.join(ROOT, 'skills');
+  (function walk(dir) {
+    if (!fs.existsSync(dir)) return;
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const abs = path.join(dir, e.name);
+      if (e.isDirectory()) walk(abs);
+      else if (e.isFile() && /\.(md|js)$/i.test(e.name)) files.push(abs);
+    }
+  }(skillsDir));
   return files;
 }
 

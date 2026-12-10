@@ -10,7 +10,7 @@
 //     node.exe              <- 打包进来的运行时
 //     bundle.json           <- 安装模式标记，运行时据此把数据目录移到用户目录
 //     bin/metactl.cmd       <- 启动器，指向同包的 node.exe
-//     bin/cli.js  src/  node_modules/  package.json  README.md
+//     bin/cli.js  src/  skills/  node_modules/  package.json  README.md
 //     assets/mihomo-metactl.exe  assets/kernel.json   <- 随包分发的 mihomo 内核
 //
 // 内核对外改名成 mihomo-metactl.exe，与官方 mihomo 的产物区分开；
@@ -122,6 +122,10 @@ function main() {
   // 2. 应用代码与依赖
   copyTree(path.join(ROOT, 'bin'), path.join(stage, 'bin'), (p) => p !== path.join(ROOT, 'bin', 'metactl.cmd'));
   copyTree(path.join(ROOT, 'src'), path.join(stage, 'src'));
+  // 智能体 skill 源文件：metactl skill install 从 programRoot 读取
+  if (fs.existsSync(path.join(ROOT, 'skills'))) {
+    copyTree(path.join(ROOT, 'skills'), path.join(stage, 'skills'));
+  }
   fs.copyFileSync(path.join(ROOT, 'package.json'), path.join(stage, 'package.json'));
   // 许可证必须随包分发：项目是 GPL-3.0，随包还带 GPLv3 的 mihomo 内核
   if (fs.existsSync(path.join(ROOT, 'LICENSE'))) {
