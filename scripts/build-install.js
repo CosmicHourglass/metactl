@@ -26,7 +26,7 @@ const header = [
   '#   irm https://raw.githubusercontent.com/CosmicHourglass/metactl/main/install.ps1 | iex',
   '#',
   '# Arguments are forwarded to the embedded script, e.g.',
-  '#   .\\install.ps1 -ZipPath .\\metactl-0.4.1-win32-x64.zip -SkipKernel',
+  '#   .\\install.ps1 -ZipPath .\\metactl-0.4.2-win32-x64.zip -SkipKernel',
   '',
   "$ErrorActionPreference = 'Stop'",
   '$coreB64 = @(',

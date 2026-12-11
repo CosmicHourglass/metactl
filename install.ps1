@@ -5,7 +5,7 @@
 #   irm https://raw.githubusercontent.com/CosmicHourglass/metactl/main/install.ps1 | iex
 #
 # Arguments are forwarded to the embedded script, e.g.
-#   .\install.ps1 -ZipPath .\metactl-0.4.1-win32-x64.zip -SkipKernel
+#   .\install.ps1 -ZipPath .\metactl-0.4.2-win32-x64.zip -SkipKernel
 
 $ErrorActionPreference = 'Stop'
 $coreB64 = @(
@@ -16,7 +16,7 @@ $coreB64 = @(
   'vIzlhYjlj5bohJrmnKzlho3miafooYzvvJoNCiAgICAgICRzID0gaXJtIGh0dHBzOi8vcmF3LmdpdGh1YnVzZXJjb250ZW50LmNv'
   'bS88b3duZXI+L21ldGFjdGwvbWFpbi9pbnN0YWxsLnBzMQ0KICAgICAgJiAoW3NjcmlwdGJsb2NrXTo6Q3JlYXRlKCRzKSkgLU1p'
   'cnJvciBodHRwczovL2doLXByb3h5LmNvbS8NCg0KICAgIOeUqOacrOWcsOWuieijheWMhe+8iOemu+e6vyAvIOengeacieS7k+W6'
-  'k++8ie+8mg0KICAgICAgLlxpbnN0YWxsLnBzMSAtWmlwUGF0aCAuXG1ldGFjdGwtMC40LjEtd2luMzIteDY0LnppcA0KDQogICAg'
+  'k++8ie+8mg0KICAgICAgLlxpbnN0YWxsLnBzMSAtWmlwUGF0aCAuXG1ldGFjdGwtMC40LjItd2luMzIteDY0LnppcA0KDQogICAg'
   '5Y246L2977yaDQogICAgICAuXGluc3RhbGwucHMxIC1Vbmluc3RhbGwgICAgICAgICAgIyDkv53nlZnphY3nva7kuI7lhoXmoLgN'
   'CiAgICAgIC5caW5zdGFsbC5wczEgLVVuaW5zdGFsbCAtUHVyZ2UgICAjIOi/nui/kOihjOaAgeaVsOaNruS4gOi1t+WIoOmZpA0K'
   'DQouUEFSQU1FVEVSIFZlcnNpb24NCiAgICDmjIflrprniYjmnKzvvIjluKbkuI3luKYgdiDliY3nvIDpg73lj6/ku6XvvInvvJvp'
