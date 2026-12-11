@@ -11,7 +11,7 @@
       & ([scriptblock]::Create($s)) -Mirror https://gh-proxy.com/
 
     用本地安装包（离线 / 私有仓库）：
-      .\install.ps1 -ZipPath .\metactl-0.2.0-win32-x64.zip
+      .\install.ps1 -ZipPath .\metactl-0.4.0-win32-x64.zip
 
     卸载：
       .\install.ps1 -Uninstall          # 保留配置与内核
