@@ -224,8 +224,10 @@ $coreB64 = @(
   'kI7lj6/lnKjmlrDnu4jnq6/miafooYzvvJptZXRhY3RsIGtlcm5lbCBpbnN0YWxsJw0KICAgICAgICB9DQogICAgfQ0KfSBlbHNl'
   'IHsNCiAgICBXcml0ZS1TdGVwICfmjIkgLVNraXBLZXJuZWwg6Lez6L+H5YaF5qC444CC56iN5ZCO5omn6KGM77yabWV0YWN0bCBr'
   'ZXJuZWwgaW5zdGFsbCcNCn0NCg0KV3JpdGUtSG9zdCBAIg0KDQrlronoo4XlrozmiJDjgILor7fmlrDlvIDkuIDkuKrnu4jnq6/v'
-  'vIznhLblkI7ov5DooYzvvJoNCiAgbWV0YWN0bCBpbml0IC0tc3ViIDzkvaDnmoTorqLpmIXlnLDlnYA+DQogIG1ldGFjdGwgY29u'
-  'bmVjdA0KDQrnqIvluo/nm67lvZXvvJokQ3VycmVudERpcg0K5pWw5o2u55uu5b2V77yaJERhdGFEaXINCiJADQo='
+  'vIznhLblkI7ov5DooYzvvJoNCiAgbWV0YWN0bCBzdWIgLS1zdWIgPOS9oOeahOiuoumYheWcsOWdgD4NCiAgbWV0YWN0bCBjb25u'
+  'ZWN0DQoNCu+8iOS5n+WPr+aKiiBDbGFzaCBZQU1MIOaUvuWIsOaVsOaNruebruW9leS4iyAucnVudGltZVxwcm9maWxlLnlhbWwg'
+  '5ZCO55u05o6lIG1ldGFjdGwgY29ubmVjdO+8iQ0KDQrnqIvluo/nm67lvZXvvJokQ3VycmVudERpcg0K5pWw5o2u55uu5b2V77ya'
+  'JERhdGFEaXINCiJADQo='
 ) -join ''
 $core = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($coreB64)) -replace '^\uFEFF', ''
 $entry = [scriptblock]::Create($core)

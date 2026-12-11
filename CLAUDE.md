@@ -42,8 +42,8 @@ node scripts/build-bundle.js --help
 ```
 .runtime/
   config.json          # 用户配置，与 constants.js 的 DEFAULT_CONFIG 深合并
-  profile.yaml         # 订阅原文快照（永不修改）
-  profile.meta.json    # 订阅元信息（url / sha256 / 流量 / 到期）
+  profile.yaml         # 订阅原文快照（yaml-patch 只读它；可手换或由 sub 写入）
+  profile.meta.json    # 订阅元信息（fromUrl / url / sha256 / 流量 / 到期）
   config.yaml          # 生成后的实际配置，mihomo 读它
   config.yaml.bak      # 上一次的配置备份
   bin/mihomo-metactl.exe   # 内核（对外分发时改名，与官方 mihomo 区分）
@@ -108,7 +108,7 @@ node scripts/build-bundle.js --help
 
 **配置生成**（`src/yaml-patch.js`）：用 YAML AST 覆盖**顶层键**，保留订阅原文的注释、锚点、merge key、`proxies`/`rules` 原语义；被覆盖键的注释先收集再回填到文档顶部。订阅可能含重复顶层键，`deleteAll` 必须循环删干净再 set。`secret` 写进配置文件而不是 argv（argv 会被任务管理器看到）。
 
-**init 的提交顺序**：拉订阅 → `yamlPatch.build()` 写临时文件 → `mihomo -t` 校验 → 通过后才 `commit()` 覆盖 `config.yaml`。校验失败时旧配置完全不受影响。校验一律交给内核自身（`src/validate.js`），AST 合法 ≠ mihomo 接受。若 `-t` 因缺 Geo 数据失败，`src/geodata.js` 补下 `geoip.metadb` / `geosite.dat` 后重试。
+**订阅与配置**：`metactl sub` 按 URL 拉取并写 `profile.yaml`（meta 带 `fromUrl: true`）；也可直接替换 `profile.yaml`。`start` / `connect` / `web` 启核前走 `applyProfile`（`yamlPatch.build` → `mihomo -t` → `commit`）。手换 profile 导致内容 sha 与 URL 快照不一致时清掉 `fromUrl`/`url`，无参 `sub` 即不可用。校验失败时旧 `config.yaml` 不受影响；`-t` 因缺 Geo 失败时由 `geodata.js` 补下后重试。
 
 **PID 复用防护**（`src/process.js`）：判定进程在跑要三重核对——进程存在 + 映像名是本工具的内核 + `instanceId` 一致。映像名认两个：`mihomo-metactl.exe`（当前）与 `mihomo.exe`（0.2.x 留下的，升级后仍在跑的老内核也要认，否则会被误判成 PID 复用而清掉记录，老进程就成孤儿）。`tasklist.exe` 不可用时保守认为「在运行」，绝不因拿不到映像名就误清 PID。
 
@@ -147,7 +147,7 @@ scripts/stage-kernel.js --> assets/（内核 + 元信息）--> 被 build-bundle 
 
 - `install.ps1` 是**生成物**，纯 ASCII、无 BOM（改 `install-core.ps1` 后重跑 `npm run build:install`）。
 - `install-core.ps1` 保留 BOM + CRLF + 中文；`.gitattributes` 把 `*.ps1` / `*.cmd` 标成 `-text`，强制原样存储——否则 Windows PowerShell 5.1 直连下载后会误判编码导致中文乱码。**不要动换行符**。
-- 内核安装由安装阶段负责（`scripts/postinstall.js` 或 `install-core.ps1`），`metactl init` 只管订阅和配置。PATH 写入也属于安装阶段，`init` 不再有 `--no-path` / `--no-kernel` 之类的选项。
+- 内核安装由安装阶段负责（`scripts/postinstall.js` 或 `install-core.ps1`），`metactl sub` 只管 URL 订阅；本地配置直接放 `profile.yaml`。PATH 写入也属于安装阶段，`sub` 不再有 `--no-path` / `--no-kernel` 之类的选项。
 - **PowerShell cmdlet 不要想当然**：这台机器上 `Get-FileHash` 就不可用（`Microsoft.PowerShell.Utility` 模块导出不完整）。算哈希用 .NET API 直接算；`ConvertFrom-Json` 等经过验证的可以用。
 
 ## 许可证

@@ -119,6 +119,8 @@ function waitForExit(opts) {
 // reason 来自 proc.status：pid-dead / pid-reused / foreign-pid / no-pid——
 // 「进程直接退了」和「PID 记录里的进程早就不是内核」在排查时是两种病，必须区分。
 // opts.watchMs 仅供测试缩短巡检间隔。
+// opts.shouldIgnore(reason)：预期内停机（如网页切换直连 DNS 的 stop→start）返回 true 则
+// 本轮跳过且不解除巡检，避免把故意重启当成「内核意外退出」并永久关掉监视。
 function watchKernel(ctx, onDead, opts) {
   let fired = false;
   const watchMs = (opts && Number(opts.watchMs) > 0) ? Number(opts.watchMs) : WATCH_MS;
@@ -133,6 +135,11 @@ function watchKernel(ctx, onDead, opts) {
       reason = (st && st.reason) || null;
     } catch (_) { running = false; }
     if (!running) {
+      if (opts && typeof opts.shouldIgnore === 'function') {
+        try {
+          if (opts.shouldIgnore(reason)) return;
+        } catch (_) { /* 忽略判定失败，按意外死亡处理 */ }
+      }
       fired = true;
       clearInterval(timer);
       try { onDead(reason); } catch (_) { /* ignore */ }

@@ -3,7 +3,7 @@
 // 命令短说明的唯一来源：cli 装配、metactl help、文档摘要都读这里，避免三处漂移。
 
 const COMMANDS = [
-  { name: 'init', summary: '添加订阅：拉取订阅、生成并校验配置', usage: 'metactl init [--sub <地址>]' },
+  { name: 'sub', summary: '拉取/更新 URL 订阅并生成配置（本地 profile 直接 start/connect 即可）', usage: 'metactl sub [--sub <地址>]' },
   { name: 'connect', summary: '常驻会话：启动内核并开启系统代理，Ctrl+C 自动断开', usage: 'metactl connect' },
   { name: 'disconnect', summary: '一键断开：关闭系统代理并停止内核（硬杀残留用）', usage: 'metactl disconnect [--force]' },
   { name: 'env', summary: '输出代理环境变量（HTTP_PROXY 等），供不读系统代理的进程注入', usage: 'metactl env [--shell powershell|cmd]' },

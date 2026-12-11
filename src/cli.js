@@ -11,7 +11,7 @@ const { EXIT } = require('./constants');
 const COMMANDS = {
   version: require('./commands/version'),
   test: require('./commands/test'),
-  init: require('./commands/init'),
+  sub: require('./commands/sub'),
   kernel: require('./commands/kernel'),
   fix: require('./commands/fix'),
   speed: require('./commands/speed'),
@@ -77,10 +77,10 @@ function build() {
   program.addHelpCommand(false);
   addGlobals(program);
 
-  addGlobals(program.command('init')
-    .description(DESCRIPTIONS.init)
-    .option('--sub <url>', '订阅地址（首次必填；之后可省略以复用已保存地址）'))
-    .action(makeHandler(program, 'init'));
+  addGlobals(program.command('sub')
+    .description(DESCRIPTIONS.sub)
+    .option('--sub <url>', '订阅地址（首次必填；URL 来源下无参可复用已保存地址）'))
+    .action(makeHandler(program, 'sub'));
 
   addGlobals(program.command('kernel')
     .description(DESCRIPTIONS.kernel)
@@ -93,10 +93,19 @@ function build() {
     .option('--sha256 <hex>', '配合 --from-file 校验本地包完整性'))
     .action(makeHandler(program, 'kernel'));
 
-  for (const name of ['start', 'stop', 'restart', 'status', 'test', 'version', 'route']) {
+  for (const name of ['stop', 'status', 'test', 'version', 'route']) {
     addGlobals(program.command(name).description(DESCRIPTIONS[name]))
       .action(makeHandler(program, name));
   }
+
+  // --dns-system 仅本次启动有效：用临时配置覆写直连 DNS，不落盘
+  const dnsSystemOpt = new Option('--dns-system', '本次启动：直连 DNS 使用系统解析器（不落盘）');
+  addGlobals(program.command('start').description(DESCRIPTIONS.start)
+    .addOption(dnsSystemOpt))
+    .action(makeHandler(program, 'start'));
+  addGlobals(program.command('restart').description(DESCRIPTIONS.restart)
+    .addOption(new Option('--dns-system', '本次启动：直连 DNS 使用系统解析器（不落盘）')))
+    .action(makeHandler(program, 'restart'));
 
   addGlobals(program.command('fix')
     .description(DESCRIPTIONS.fix)
@@ -126,6 +135,7 @@ function build() {
 
   addGlobals(program.command('connect')
     .description(DESCRIPTIONS.connect)
+    .option('--dns-system', '本次启动：直连 DNS 使用系统解析器（不落盘）')
     .action(makeHandler(program, 'connect')), { noJson: true });
 
   addGlobals(program.command('disconnect')
@@ -142,6 +152,7 @@ function build() {
     .description(DESCRIPTIONS.web)
     .option('--port <port>', '网页服务端口（默认取配置文件里的 webPort）')
     .option('--no-open', '不自动打开浏览器')
+    .option('--dns-system', '本次启动：直连 DNS 使用系统解析器（不落盘）')
     .action(makeHandler(program, 'web')), { noJson: true });
 
   addGlobals(program.command('proxy')

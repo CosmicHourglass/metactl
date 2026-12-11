@@ -77,17 +77,18 @@ function deleteUnwanted(doc, collector) {
 
 function readDocument(p) {
   if (!fs.existsSync(p.profileYaml)) {
-    fail('E_NOT_INITIALIZED', '缺少订阅快照 profile.yaml', '请先执行 metactl init');
+    fail('E_NOT_INITIALIZED', '没有配置（缺少 profile.yaml）',
+      '请将 Clash/mihomo YAML 放到 .runtime/profile.yaml，或执行 metactl sub --sub <订阅地址>');
   }
   const text = stripBom(fs.readFileSync(p.profileYaml, 'utf8'));
   const doc = YAML.parseDocument(text, { uniqueKeys: false, logLevel: 'silent' });
   if (doc.errors.length) {
     fail('E_SUB_INVALID_YAML', `订阅 YAML 解析失败: ${doc.errors[0].message}`,
-      '请执行 metactl init --force 重新拉取订阅');
+      '请检查 profile.yaml，或执行 metactl sub --sub <地址> 重新拉取');
   }
   if (!YAML.isMap(doc.contents)) {
     fail('E_SUB_INVALID_YAML', '订阅 YAML 顶层不是键值映射',
-      '请执行 metactl init --force 重新拉取订阅');
+      '请检查 profile.yaml，或执行 metactl sub --sub <地址> 重新拉取');
   }
   return doc;
 }
@@ -135,7 +136,7 @@ function build(ctx) {
   let text;
   try { text = String(doc); }
   catch (e) {
-    fail('E_CONFIG_WRITE', '生成配置文本失败', '请执行 metactl init --force 重新拉取订阅', e);
+    fail('E_CONFIG_WRITE', '生成配置文本失败', '请检查 profile.yaml 或执行 metactl sub --sub <地址> 重新拉取', e);
   }
   if (!text.endsWith('\n')) text += '\n';
 

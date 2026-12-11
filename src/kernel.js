@@ -69,7 +69,7 @@ function replaceExe(p) {
   } catch (e) {
     if (['EBUSY', 'EPERM', 'EACCES'].includes(e.code)) {
       fail('E_KERNEL_BUSY', '内核文件被占用，无法替换',
-        '请先执行 metactl stop 停止正在运行的内核，再重试 init', e);
+        '请先执行 metactl stop 停止正在运行的内核，再重试 kernel install', e);
     }
     throw wrap('E_KERNEL_UNPACK', '替换内核文件失败', '请查看 .runtime/logs/metactl.log', e);
   }
@@ -251,7 +251,7 @@ async function install(ctx, opts) {
   if (asset.digest && result.sha256 !== asset.digest) {
     try { fs.rmSync(zipPath, { force: true }); } catch (_) { /* ignore */ }
     fail('E_KERNEL_CHECKSUM', '内核 sha256 校验不通过',
-      '文件可能损坏或被中间网络篡改，请重试 init；已有内核未被删除');
+      '文件可能损坏或被中间网络篡改，请重试 kernel install；已有内核未被删除');
   }
   logger.ok(`下载完成 ${result.bytes} 字节，sha256 ${result.sha256.slice(0, 12)}...`);
 

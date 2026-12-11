@@ -81,7 +81,7 @@ async function fetch(ctx, rawUrl) {
   const { p, cfg, logger } = ctx;
   if (!rawUrl || typeof rawUrl !== 'string') {
     fail('E_SUB_BAD_URL', '缺少订阅地址',
-      '首次使用请执行 metactl init --sub <订阅地址>');
+      '请执行 metactl sub --sub <订阅地址>');
   }
   const parsed = parseUrl(rawUrl);
   logger.info(`拉取订阅 ${logger.maskUrl(parsed.url)} ...`);
@@ -101,7 +101,9 @@ async function fetch(ctx, rawUrl) {
   const text = stripBom(r.body.toString('utf8'));
   assertYaml(text); // 校验失败直接抛，不落盘，保留上一份可用 profile
 
+  // fromUrl：标记本快照来自订阅 URL，无参 metactl sub 依赖此标志
   const meta = {
+    fromUrl: true,
     url: rawUrl,
     displayName: parsed.displayName,
     fetchedAt: new Date().toISOString(),
@@ -122,9 +124,36 @@ async function fetch(ctx, rawUrl) {
   return meta;
 }
 
-function savedUrl(p) {
-  const meta = readJson(p.profileMeta, null);
-  return meta && typeof meta.url === 'string' ? meta.url : null;
+// 旧版只有 url、没有 fromUrl：仍视为 URL 来源，避免硬切后无参更新全挂
+function isFromUrl(meta) {
+  if (!meta || typeof meta.url !== 'string' || !meta.url) return false;
+  return meta.fromUrl !== false;
 }
 
-module.exports = { fetch, parseUrl, assertYaml, parseUserinfo, stripBom, savedUrl };
+function readMeta(p) {
+  return readJson(p.profileMeta, null);
+}
+
+function savedUrl(p) {
+  const meta = readMeta(p);
+  return isFromUrl(meta) ? meta.url : null;
+}
+
+// 切到本地配置：去掉 url，fromUrl=false，保留显示名与当前内容指纹
+function writeLocalMeta(p, fields) {
+  const f = fields || {};
+  const meta = {
+    fromUrl: false,
+    displayName: f.displayName || 'local',
+    fetchedAt: new Date().toISOString(),
+    bytes: f.bytes != null ? f.bytes : null,
+    sha256: f.sha256 || null,
+  };
+  writeAtomic(p.profileMeta, JSON.stringify(meta, null, 2) + '\n');
+  return meta;
+}
+
+module.exports = {
+  fetch, parseUrl, assertYaml, parseUserinfo, stripBom,
+  savedUrl, isFromUrl, readMeta, writeLocalMeta,
+};

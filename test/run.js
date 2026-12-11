@@ -105,6 +105,24 @@ const PROC_DEPENDENTS = [
   // web 现在直接依赖 speed / route 里的纯函数，mock process 后必须一起重载
   '../src/commands/speed', '../src/commands/route',
 ];
+// 注意：apply-profile 若需 mock，只放进 withModules 的 mocks，不要进 reload 列表，
+// 否则会先写入 cache 再被 delete，lifecycle 重载时又拿到真模块。
+
+function stubProfile(p) {
+  fs.copyFileSync(path.join(__dirname, 'fixtures', 'profile-basic.yaml'), p.profileYaml);
+}
+
+function fakeApplyProfile(p) {
+  return {
+    applyProfile: async () => ({
+      kernelInfo: { tag: 't', arch: 'x64', compatible: false, sha256: '0'.repeat(64) },
+      configPath: p.configYaml,
+      sha256: 'a'.repeat(64),
+      changed: false,
+    }),
+    requireKernel: () => ({ tag: 't', arch: 'x64', compatible: false, sha256: '0'.repeat(64) }),
+  };
+}
 
 // 替换若干模块的导出后跑一段逻辑，结束后全部还原。
 async function withModules(mocks, reload, fn) {
@@ -139,9 +157,9 @@ async function main() {
       'context', 'http', 'github', 'kernel', 'profile', 'yaml-patch', 'validate',
       'process', 'proxy', 'geodata', 'userpath', 'uninstall', 'cli',
       'nodes', 'mode', 'lifecycle', 'session', 'session-events', 'web', 'web-page', 'logtail',
-      'proxy-env', 'command-catalog', 'skill-install',
+      'proxy-env', 'command-catalog', 'skill-install', 'dns-direct', 'apply-profile',
     ]) require('../src/' + m);
-    for (const c of ['init', 'kernel', 'fix', 'speed', 'route', 'select', 'mode', 'connect',
+    for (const c of ['sub', 'kernel', 'fix', 'speed', 'route', 'select', 'mode', 'connect',
       'disconnect', 'env', 'web', 'start', 'stop', 'restart', 'status', 'test', 'version',
       'proxy', 'skill', 'help', 'uninstall']) {
       require('../src/commands/' + c);
@@ -365,6 +383,36 @@ async function main() {
     assert.ok(fs.existsSync(p.configYaml));
   });
 
+  await t('dns-direct：临时配置覆写直连 DNS，正式 config.yaml 不动', () => {
+    const dnsDirect = require('../src/dns-direct');
+    const root = path.join(TMP, 'dns-direct');
+    const p = paths.createPaths(root);
+    paths.ensureDirs(p);
+    fs.writeFileSync(p.profileYaml,
+      fs.readFileSync(path.join(__dirname, 'fixtures', 'profile-basic.yaml')), 'utf8');
+    const cfg = config.load(p);
+    const ctx = { p, cfg, logger, migration: { instanceId: 'test' } };
+    const built = yamlPatch.build(ctx);
+    yamlPatch.commit(ctx, built);
+    const before = fs.readFileSync(p.configYaml, 'utf8');
+    assert.ok(!/direct-nameserver/.test(before), '正式配置默认不应含 direct-nameserver');
+
+    const tmp = dnsDirect.buildTempConfig(p);
+    assert.ok(fs.existsSync(tmp));
+    assert.strictEqual(tmp, dnsDirect.tmpConfigPath(p));
+    const tmpObj = YAML.parse(fs.readFileSync(tmp, 'utf8'));
+    assert.deepStrictEqual(tmpObj.dns['direct-nameserver'], ['system']);
+    assert.strictEqual(fs.readFileSync(p.configYaml, 'utf8'), before, '正式 config.yaml 不得被改写');
+
+    assert.strictEqual(dnsDirect.wantsDnsSystem({ dnsSystem: true }), true);
+    assert.strictEqual(dnsDirect.wantsDnsSystem({ opts: { dnsSystem: true } }), true);
+    assert.strictEqual(dnsDirect.wantsDnsSystem({}), false);
+
+    // 没有 dns 块时应失败
+    fs.writeFileSync(p.configYaml, 'mixed-port: 17890\nmode: rule\n');
+    assert.throws(() => dnsDirect.buildTempConfig(p), (e) => e && e.code === 'E_CONFIG_WRITE');
+  });
+
   await t('yaml-patch 重复顶层键只保留一个且值正确', () => {
     const root = path.join(TMP, 'yaml2');
     const p = paths.createPaths(root);
@@ -480,12 +528,13 @@ async function main() {
     assert.strictEqual(free.ok, true);
   });
 
-  await t('cli 装配：kernel 命令与 init 边界', () => {
+  await t('cli 装配：kernel 命令与 sub 边界', () => {
     const program = require('../src/cli').build();
     const names = program.commands.map((c) => c.name());
-    for (const n of ['init', 'kernel', 'fix', 'speed', 'route', 'start', 'stop', 'restart', 'status', 'test', 'version', 'proxy']) {
+    for (const n of ['sub', 'kernel', 'fix', 'speed', 'route', 'start', 'stop', 'restart', 'status', 'test', 'version', 'proxy']) {
       assert.ok(names.includes(n), '缺少命令 ' + n);
     }
+    assert.ok(!names.includes('init'), 'init 已硬切为 sub，不应再保留');
     const fixOpts = program.commands.find((c) => c.name() === 'fix').options.map((o) => o.long);
     assert.ok(fixOpts.includes('--force'), 'fix 缺少 --force');
     const speedOpts = program.commands.find((c) => c.name() === 'speed').options.map((o) => o.long);
@@ -494,12 +543,12 @@ async function main() {
     }
     const optNames = (name) => program.commands.find((c) => c.name() === name)
       .options.map((o) => o.long);
-    const initOpts = optNames('init');
-    assert.ok(initOpts.includes('--sub'));
-    assert.ok(!initOpts.includes('--no-path'), 'PATH 属于安装阶段，init 不应再带该选项');
-    assert.ok(!initOpts.includes('--no-kernel'), 'init 不应再带内核选项');
-    assert.ok(!initOpts.includes('--mirror'), 'init 不应再带镜像选项');
-    assert.ok(!initOpts.includes('--arch'), 'init 不应再带架构选项');
+    const subOpts = optNames('sub');
+    assert.ok(subOpts.includes('--sub'));
+    assert.ok(!subOpts.includes('--no-path'), 'PATH 属于安装阶段，sub 不应再带该选项');
+    assert.ok(!subOpts.includes('--no-kernel'), 'sub 不应再带内核选项');
+    assert.ok(!subOpts.includes('--mirror'), 'sub 不应再带镜像选项');
+    assert.ok(!subOpts.includes('--arch'), 'sub 不应再带架构选项');
     const kernelOpts = optNames('kernel');
     for (const o of ['--force', '--arch', '--compatible', '--mirror']) {
       assert.ok(kernelOpts.includes(o), 'kernel 缺少选项 ' + o);
@@ -516,6 +565,11 @@ async function main() {
     const webOpts = optNames('web');
     assert.ok(webOpts.includes('--port'), 'web 缺少 --port');
     assert.ok(webOpts.includes('--no-open'), 'web 缺少 --no-open');
+    assert.ok(webOpts.includes('--dns-system'), 'web 缺少 --dns-system');
+    assert.ok(optNames('start').includes('--dns-system'), 'start 缺少 --dns-system');
+    assert.ok(optNames('restart').includes('--dns-system'), 'restart 缺少 --dns-system');
+    assert.ok(optNames('connect').includes('--dns-system'), 'connect 缺少 --dns-system');
+    assert.ok(!optNames('stop').includes('--dns-system'), 'stop 不应有 --dns-system');
     // 常驻会话与 proxy 命令不挂 --json；短命令仍保留
     assert.ok(!optNames('connect').includes('--json'), 'connect 是交互式常驻会话，不应提供 --json');
     assert.ok(!optNames('web').includes('--json'), 'web 不应提供 --json');
@@ -805,13 +859,76 @@ async function main() {
     assert.strictEqual(pi.envFlag('METACTL_TEST_FLAG'), false);
   });
 
-  await t('init 缺内核时拒绝且不联网', async () => {
-    const p = paths.createPaths(path.join(TMP, 'init-no-kernel'));
+  await t('sub 缺内核时拒绝且不联网', async () => {
+    const p = paths.createPaths(path.join(TMP, 'sub-no-kernel'));
     paths.ensureDirs(p);
     const ctx = { p, cfg: config.load(p), logger, migration: {} };
     await assert.rejects(
-      () => require('../src/commands/init').run(ctx, [], { sub: 'https://example.com/sub/x/clash' }),
+      () => require('../src/commands/sub').run(ctx, [], { sub: 'https://example.com/sub/x/clash' }),
       (e) => e && e.code === 'E_KERNEL_NOT_INSTALLED'
+    );
+  });
+
+  await t('sub 无参：非 URL 来源拒绝；fromUrl 可更新地址判定', () => {
+    const p = paths.createPaths(path.join(TMP, 'sub-gate'));
+    paths.ensureDirs(p);
+    const fixture = fs.readFileSync(path.join(__dirname, 'fixtures', 'profile-basic.yaml'), 'utf8');
+    fs.writeFileSync(p.profileYaml, fixture);
+    // 本地模式：无 fromUrl
+    profile.writeLocalMeta(p, {
+      displayName: 'local',
+      bytes: Buffer.byteLength(fixture),
+      sha256: require('crypto').createHash('sha256').update(fixture, 'utf8').digest('hex'),
+    });
+    assert.strictEqual(profile.isFromUrl(profile.readMeta(p)), false);
+    assert.strictEqual(profile.savedUrl(p), null);
+
+    const ctx = { p, cfg: config.load(p), logger: quietLogger, migration: {} };
+    // 有核才能测到门禁（否则先撞缺核）；写假内核元信息
+    fs.writeFileSync(p.mihomoExe, 'stub');
+    fs.writeFileSync(p.kernelJson, JSON.stringify({ tag: 't', arch: 'x64', sha256: '0'.repeat(64) }));
+    return assert.rejects(
+      () => require('../src/commands/sub').run(ctx, [], {}),
+      (e) => e && e.code === 'E_USAGE'
+    );
+  });
+
+  await t('手换 profile.yaml 后 apply 清掉 fromUrl', async () => {
+    const applyMod = require('../src/apply-profile');
+    const p = paths.createPaths(path.join(TMP, 'clear-fromurl'));
+    paths.ensureDirs(p);
+    const fixture = fs.readFileSync(path.join(__dirname, 'fixtures', 'profile-basic.yaml'), 'utf8');
+    const sha = require('crypto').createHash('sha256').update(fixture, 'utf8').digest('hex');
+    fs.writeFileSync(p.profileYaml, fixture);
+    paths.writeAtomic(p.profileMeta, JSON.stringify({
+      fromUrl: true,
+      url: 'https://example.com/sub/token/clash',
+      displayName: 'demo',
+      sha256: sha,
+      bytes: Buffer.byteLength(fixture),
+    }, null, 2) + '\n');
+    // 手换内容
+    const changed = fixture + '\n# local tweak\n';
+    fs.writeFileSync(p.profileYaml, changed);
+    fs.writeFileSync(p.mihomoExe, 'stub');
+    fs.writeFileSync(p.kernelJson, JSON.stringify({ tag: 't', arch: 'x64', sha256: '0'.repeat(64) }));
+
+    const r = applyMod.reconcileUrlSource({ p, logger: quietLogger });
+    assert.strictEqual(r.cleared, true);
+    assert.strictEqual(profile.isFromUrl(profile.readMeta(p)), false);
+    assert.strictEqual(profile.savedUrl(p), null);
+  });
+
+  await t('applyProfile 缺 profile.yaml 提示没有配置', async () => {
+    const applyMod = require('../src/apply-profile');
+    const p = paths.createPaths(path.join(TMP, 'apply-missing'));
+    paths.ensureDirs(p);
+    fs.writeFileSync(p.mihomoExe, 'stub');
+    fs.writeFileSync(p.kernelJson, JSON.stringify({ tag: 't', arch: 'x64', sha256: '0'.repeat(64) }));
+    const ctx = { p, cfg: config.load(p), logger: quietLogger, migration: {} };
+    await assert.rejects(
+      () => applyMod.applyProfile(ctx),
+      (e) => e && e.code === 'E_NOT_INITIALIZED' && /没有配置/.test(e.message)
     );
   });
 
@@ -1401,6 +1518,7 @@ async function main() {
     paths.ensureDirs(p);
     fs.writeFileSync(p.mihomoExe, 'stub kernel');
     fs.writeFileSync(p.configYaml, 'mixed-port: 17890');
+    stubProfile(p);
     const ctx = { p, cfg: config.load(p), logger: quietLogger, migration: { instanceId: 'x' } };
     const order = [];
     let running = false;
@@ -1417,7 +1535,11 @@ async function main() {
       isOurServer: (v, cfg) => String(v) === config.proxyServer(cfg),
     };
     // 短命令语义落在 lifecycle；CLI connect 已改成阻塞会话
-    await withModules({ '../src/process': fakeProc, '../src/proxy': fakeProxy }, PROC_DEPENDENTS, async () => {
+    await withModules({
+      '../src/process': fakeProc,
+      '../src/proxy': fakeProxy,
+      '../src/apply-profile': fakeApplyProfile(p),
+    }, PROC_DEPENDENTS, async () => {
       const lifecycle = require('../src/lifecycle');
       const disconnect = require('../src/commands/disconnect');
 
@@ -1430,6 +1552,15 @@ async function main() {
       const again = await lifecycle.connect(ctx);
       assert.strictEqual(again.kernel.reused, true);
       assert.deepStrictEqual(order, ['proxy-on'], '已在跑就不该再 start');
+
+      // 已在跑时带 --dns-system：必须先停再起，否则覆写不生效
+      order.length = 0;
+      ctx.opts = { dnsSystem: true };
+      const withDns = await lifecycle.connect(ctx);
+      assert.strictEqual(withDns.kernel.started, true);
+      assert.deepStrictEqual(order, ['stop', 'start', 'proxy-on'],
+        'connect --dns-system 复用中应重启内核');
+      ctx.opts = {};
 
       order.length = 0;
       const d = await disconnect.run(ctx, [], {});
@@ -1444,6 +1575,7 @@ async function main() {
     paths.ensureDirs(p);
     fs.writeFileSync(p.mihomoExe, 'stub kernel');
     fs.writeFileSync(p.configYaml, 'mixed-port: 17890');
+    stubProfile(p);
     const ctx = { p, cfg: config.load(p), logger: quietLogger, migration: { instanceId: 'x' } };
     const order = [];
     let running = false;
@@ -1459,7 +1591,11 @@ async function main() {
       current: () => ({ enabled: true, server: '127.0.0.1:17890' }),
       isOurServer: (v, cfg) => String(v) === config.proxyServer(cfg),
     };
-    await withModules({ '../src/process': fakeProc, '../src/proxy': badProxy }, PROC_DEPENDENTS, async () => {
+    await withModules({
+      '../src/process': fakeProc,
+      '../src/proxy': badProxy,
+      '../src/apply-profile': fakeApplyProfile(p),
+    }, PROC_DEPENDENTS, async () => {
       const lifecycle = require('../src/lifecycle');
       const disconnect = require('../src/commands/disconnect');
 
@@ -1480,6 +1616,7 @@ async function main() {
     paths.ensureDirs(p);
     fs.writeFileSync(p.mihomoExe, 'stub kernel');
     fs.writeFileSync(p.configYaml, 'mixed-port: 17890');
+    stubProfile(p);
     const ctx = { p, cfg: config.load(p), logger: quietLogger, migration: { instanceId: 'x' } };
     const order = [];
     let running = false;
@@ -1497,6 +1634,7 @@ async function main() {
     await withModules({
       '../src/process': fakeProc,
       '../src/proxy': fakeProxy,
+      '../src/apply-profile': fakeApplyProfile(p),
     }, PROC_DEPENDENTS, async () => {
       const lifecycle = require('../src/lifecycle');
       const session = require('../src/session');
@@ -1693,6 +1831,37 @@ async function main() {
     });
   });
 
+  await t('watchKernel：shouldIgnore 时不解除巡检', async () => {
+    const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+    let running = false;
+    let ignore = true;
+    let hits = 0;
+    await withModules({
+      '../src/process': {
+        status: () => (running
+          ? { running: true, pid: 1 }
+          : { running: false, reason: 'pid-dead' }),
+      },
+    }, PROC_DEPENDENTS, async () => {
+      const session = require('../src/session');
+      const stopWatch = session.watchKernel({}, () => { hits++; }, {
+        watchMs: 20,
+        shouldIgnore: () => ignore,
+      });
+      try {
+        await delay(80);
+        assert.strictEqual(hits, 0, '忽略期间不应回调');
+        ignore = false;
+        await delay(80);
+        assert.strictEqual(hits, 1, '取消忽略后应回调一次');
+        await delay(60);
+        assert.strictEqual(hits, 1, '回调后应解除巡检，不再重复');
+      } finally {
+        stopWatch();
+      }
+    });
+  });
+
   await t('web：令牌校验、状态接口与切换接口', async () => {
     const p = paths.createPaths(path.join(TMP, 'web'));
     paths.ensureDirs(p);
@@ -1704,8 +1873,11 @@ async function main() {
     };
     let mode = 'rule';
     let running = true;
+    const kernelOps = [];
     const fakeProc = {
       status: () => ({ running, pid: running ? 1 : null }),
+      start: async () => { running = true; kernelOps.push('start'); return { pid: 1, version: 'v-test' }; },
+      stop: async () => { running = false; kernelOps.push('stop'); return { stopped: true, pid: 1 }; },
       controllerRequest: async (c, apiPath) => {
         if (apiPath === '/proxies') return { status: 200, data: { proxies } };
         if (apiPath === '/version') return { status: 200, data: { version: 'v-test' } };
@@ -1759,7 +1931,8 @@ async function main() {
     await withModules({ '../src/process': fakeProc, '../src/proxy': fakeProxy }, PROC_DEPENDENTS, async () => {
       const web = require('../src/web');
       const token = 'test-token-123';
-      const server = nodeHttp.createServer(web.makeHandler(ctx, token));
+      const dnsSession = { dnsSystem: false };
+      const server = nodeHttp.createServer(web.makeHandler(ctx, token, dnsSession));
       await new Promise((r) => server.listen(0, '127.0.0.1', r));
       const port = server.address().port;
       const call = (method, path, obj, headers) => new Promise((resolve) => {
@@ -1786,6 +1959,8 @@ async function main() {
         assert.ok(page.body.includes('开代理'), '页面应有开代理按钮');
         assert.ok(page.body.includes('测速全部'), '页面应有全量测速');
         assert.ok(page.body.includes('搜索节点'), '页面应有节点搜索');
+        assert.ok(page.body.includes('DNS 系统'), '页面应有直连 DNS 开关');
+        assert.ok(page.body.includes('/api/dns-system'), '页面应调用 dns-system 接口');
         assert.ok(!page.body.includes('一键连接'), '页面不应再有一键连接');
 
         // 没有令牌一律拒绝：防止本机上的网页越权调用
@@ -1808,11 +1983,44 @@ async function main() {
         const sj = JSON.parse(st.body);
         assert.strictEqual(sj.ok, true);
         assert.strictEqual(sj.running, true);
+        assert.strictEqual(sj.dnsSystem, false);
         assert.strictEqual(sj.groups.length, 1);
         assert.deepStrictEqual(sj.groups[0].candidates, [
           { name: 'A', type: 'ss', delay: null },
           { name: 'B', type: 'ss', delay: null },
         ]);
+
+        const dnsBad = await call('POST', '/api/dns-system', {}, auth);
+        const dnsBadJ = JSON.parse(dnsBad.body);
+        assert.strictEqual(dnsBadJ.ok, false);
+        assert.strictEqual(dnsBadJ.error.code, 'E_USAGE');
+
+        kernelOps.length = 0;
+        const dnsOn = await call('POST', '/api/dns-system', { enabled: true }, auth);
+        const dnsOnJ = JSON.parse(dnsOn.body);
+        assert.strictEqual(dnsOnJ.ok, true);
+        assert.strictEqual(dnsOnJ.dnsSystem, true);
+        assert.strictEqual(dnsOnJ.restarted, true);
+        assert.deepStrictEqual(kernelOps, ['stop', 'start'], '切换直连 DNS 应重启内核');
+        assert.strictEqual(dnsSession.dnsSystem, true);
+        assert.strictEqual(ctx.opts.dnsSystem, true);
+
+        const stDns = JSON.parse((await call('GET', '/api/status', undefined, auth)).body);
+        assert.strictEqual(stDns.dnsSystem, true);
+
+        kernelOps.length = 0;
+        const dnsSame = await call('POST', '/api/dns-system', { enabled: true }, auth);
+        const dnsSameJ = JSON.parse(dnsSame.body);
+        assert.strictEqual(dnsSameJ.restarted, false, '相同状态不应重启');
+        assert.deepStrictEqual(kernelOps, []);
+
+        kernelOps.length = 0;
+        const dnsOff = await call('POST', '/api/dns-system', { enabled: false }, auth);
+        const dnsOffJ = JSON.parse(dnsOff.body);
+        assert.strictEqual(dnsOffJ.ok, true);
+        assert.strictEqual(dnsOffJ.dnsSystem, false);
+        assert.strictEqual(dnsOffJ.restarted, true);
+        assert.deepStrictEqual(kernelOps, ['stop', 'start']);
 
         const sel = await call('POST', '/api/select', { group: '主组', node: 'B' }, auth);
         const selj = JSON.parse(sel.body);
@@ -1925,9 +2133,10 @@ async function main() {
   await t('command-catalog：与 help 同源且含关键命令', () => {
     const catalog = require('../src/command-catalog');
     const names = catalog.list().map((c) => c.name);
-    for (const n of ['connect', 'disconnect', 'env', 'skill', 'help', 'status', 'mode']) {
+    for (const n of ['sub', 'connect', 'disconnect', 'env', 'skill', 'help', 'status', 'mode']) {
       assert.ok(names.includes(n), 'catalog 缺少 ' + n);
     }
+    assert.ok(!names.includes('init'), 'catalog 不应再含 init');
     const desc = catalog.descriptions();
     assert.strictEqual(desc.connect, catalog.list().find((c) => c.name === 'connect').summary);
   });

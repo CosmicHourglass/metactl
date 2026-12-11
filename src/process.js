@@ -11,6 +11,7 @@ const { fail, wrap } = require('./errors');
 const { writeAtomic, readJson, cleanTmp } = require('./paths');
 const { runSync } = require('./system');
 const { ctlHost, ctlPort } = require('./config');
+const dnsDirect = require('./dns-direct');
 
 function delay(ms) { return new Promise((r) => setTimeout(r, ms)); }
 
@@ -63,7 +64,7 @@ async function checkPorts(ctx) {
       return `${r.port}${owner ? ` (PID ${owner.pid} ${owner.image})` : ''}`;
     }).join(', ');
     fail('E_PORT_IN_USE', `端口被占用: ${details}`,
-      '请修改 .runtime/config.json 的 ports 段后重新 init，或结束占用该端口的程序');
+      '请修改 .runtime/config.json 的 ports 段后重新 start/connect，或结束占用该端口的程序');
   }
   const other = results.filter((r) => !r.ok && r.code !== 'EADDRINUSE');
   if (other.length) {
@@ -208,7 +209,7 @@ async function waitHealthy(ctx) {
     if (last && last.status === 200) return last;
     if (last && (last.status === 401 || last.status === 403)) {
       fail('E_HEALTH_UNAUTHORIZED', '内核控制器拒绝了鉴权（secret 不匹配）',
-        '请执行 metactl init 重新生成配置');
+        '请执行 metactl restart 或检查 .runtime/config.json 的 secret 后重新生成配置');
     }
     await delay(PROCESS.healthIntervalMs);
   }
@@ -224,8 +225,8 @@ async function waitHealthy(ctx) {
 async function start(ctx) {
   const { p, cfg, logger } = ctx;
   if (!fs.existsSync(p.mihomoExe) || !fs.existsSync(p.configYaml)) {
-    fail('E_NOT_INITIALIZED', '尚未初始化（缺少内核或生成配置）',
-      '请先执行 metactl init --sub <订阅地址>');
+    fail('E_NOT_INITIALIZED', '没有配置或内核未安装（缺少内核或 config.yaml）',
+      '请确认已安装内核，并将 profile.yaml 就位后执行 metactl start / connect');
   }
   const st = status(ctx);
   if (st.running) {
@@ -234,6 +235,13 @@ async function start(ctx) {
   }
   await checkPorts(ctx);
   cleanTmp(p);
+
+  // --dns-system：临时配置覆写直连 DNS，正式 config.yaml 不动（须在 cleanTmp 之后生成）
+  let configFile = path.resolve(p.configYaml);
+  if (dnsDirect.wantsDnsSystem(ctx)) {
+    configFile = path.resolve(dnsDirect.buildTempConfig(p));
+    logger.info('直连 DNS 已覆写为 system（临时配置，不落盘）');
+  }
 
   let outFd;
   let errFd;
@@ -248,7 +256,7 @@ async function start(ctx) {
   let child;
   try {
     child = spawn(p.mihomoExe, [
-      '-f', path.resolve(p.configYaml),
+      '-f', configFile,
       '-d', path.resolve(p.dataDir),
     ], {
       detached: true,

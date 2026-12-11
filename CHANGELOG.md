@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## 0.4.2
+
+### Changed
+- `init` 硬切重命名为 `sub`（拉取/更新 URL 订阅）；`profile.meta.json` 增加 `fromUrl` 标志，无参 `sub` 仅 URL 来源可用
+- `start` / `connect` / `web` / `restart` 启核前从 `profile.yaml` 重新生成配置；手换 profile 与 URL 快照不一致时清掉 `fromUrl`/`url`
+- 不再强制先跑订阅命令：缺少 `profile.yaml` 时提示没有配置；可直接放入本地 YAML 后 start/connect
+- 文档与安装提示同步：`README` / `help` 目录 / skill / `install-core.ps1`（及生成的 `install.ps1`）改为 `sub`，并说明本地 profile 用法
+- 网页端支持切换直连 DNS（系统 / 默认）；会话级覆写，不落盘
+
+### Fixed
+- 网页端切换直连 DNS：预期内停核再起不再被 `watchKernel` 误判为意外退出；切回默认时对起核失败做重试，并在失败时回滚 DNS 设置尽量拉起内核
+
 ## 0.4.1
 
 ### Changed

@@ -12,6 +12,9 @@ Windows 专用。任务需要出网时开代理；代理只随会话存在，结
 常驻会话命令（`connect` / `web` / `proxy on`）不提供 `--json`，输出是人话；
 需要结构化数据时改用短命令的 `--json`。
 
+若提示没有配置：先 `metactl sub --sub <订阅地址>`，或把 Clash YAML 放到运行态
+`profile.yaml` 后再连接（完整命令见 `metactl help`）。
+
 ## 开启代理（推荐）
 
 ```bat

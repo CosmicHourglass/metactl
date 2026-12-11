@@ -29,19 +29,28 @@ async function run(ctx) {
     };
   }
 
-  const initialized = fs.existsSync(p.mihomoExe) && fs.existsSync(p.configYaml);
+  const hasProfile = fs.existsSync(p.profileYaml);
+  const hasKernel = fs.existsSync(p.mihomoExe);
+  const hasConfig = fs.existsSync(p.configYaml);
+  const fromUrl = !!(meta && meta.url && meta.fromUrl !== false);
+  let profileSource = 'none';
+  if (hasProfile) profileSource = fromUrl ? 'url' : 'local';
   const env = proxyEnv.build(cfg);
   const out = {
-    initialized,
+    initialized: hasKernel && hasConfig,
+    hasProfile,
+    hasKernel,
+    profileSource,
     kernel: kernelInfo ? {
       tag: kernelInfo.tag, asset: kernelInfo.asset, arch: kernelInfo.arch,
       compatible: kernelInfo.compatible, sha256: kernelInfo.sha256,
       downloadedAt: kernelInfo.downloadedAt,
     } : null,
     profile: meta ? {
+      fromUrl,
       displayName: meta.displayName, fetchedAt: meta.fetchedAt,
       bytes: meta.bytes, userinfo: meta.userinfo, interval: meta.interval,
-    } : null,
+    } : (hasProfile ? { fromUrl: false, displayName: 'local' } : null),
     process: st,
     controller,
     proxy: proxyState,
@@ -60,9 +69,17 @@ async function run(ctx) {
   logger.json(out);
 
   logger.info('metactl 状态');
-  logger.info(`  初始化    : ${initialized ? '已完成' : '未完成（请执行 metactl init）'}`);
+  if (!hasProfile) {
+    logger.info('  配置      : 没有配置（缺少 profile.yaml）');
+  } else if (fromUrl) {
+    logger.info(`  配置      : URL 订阅（${meta.displayName || 'default'}）`);
+  } else {
+    logger.info('  配置      : 本地 profile.yaml');
+  }
   logger.info(`  内核      : ${kernelInfo ? `${kernelInfo.tag} (${kernelInfo.arch}${kernelInfo.compatible ? ', compatible' : ''})` : '未下载'}`);
-  logger.info(`  订阅      : ${meta ? `${meta.displayName}，${meta.bytes} 字节，${meta.fetchedAt}` : '无'}`);
+  if (meta && meta.bytes != null) {
+    logger.info(`  快照      : ${meta.bytes} 字节${meta.fetchedAt ? `，${meta.fetchedAt}` : ''}`);
+  }
   if (meta && meta.userinfo && meta.userinfo.total) {
     const used = (meta.userinfo.upload || 0) + (meta.userinfo.download || 0);
     logger.info(`  流量      : ${(used / 1024 / 1024 / 1024).toFixed(2)} / ${(meta.userinfo.total / 1024 / 1024 / 1024).toFixed(2)} GB${meta.userinfo.expire ? `，到期 ${new Date(meta.userinfo.expire * 1000).toISOString().slice(0, 10)}` : ''}`);

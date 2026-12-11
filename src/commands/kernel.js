@@ -1,7 +1,7 @@
 'use strict';
 
 // 内核生命周期单独成命令：安装由 npm install 的 postinstall 负责，
-// 这里提供状态查询、失败后补装与显式升级。init 不再碰内核文件。
+// 这里提供状态查询、失败后补装与显式升级。sub / start 不再碰内核文件。
 
 const fs = require('fs');
 const kernel = require('../kernel');

@@ -79,8 +79,9 @@ main{max-width:980px; margin:0 auto; padding:22px 18px 48px}
 .hero h2{margin:0 0 4px; font-size:18px; letter-spacing:-.02em}
 .hero p{margin:0; color:var(--dim); font-size:13px}
 .stats{
-  display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; margin-bottom:16px;
+  display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:10px; margin-bottom:16px;
 }
+.hero-controls{display:flex; flex-wrap:wrap; gap:8px; align-items:center}
 .stat .k{font-size:11px; color:var(--muted); letter-spacing:.04em}
 .stat .v{margin-top:6px; font-size:15px; font-weight:600; word-break:break-all}
 .stat .v.good{color:var(--ok)} .stat .v.bad{color:var(--bad)}
@@ -216,10 +217,16 @@ button:focus-visible,input:focus-visible,.seg button:focus-visible,.node:focus-v
       <h2>分流与代理</h2>
       <p>内核随网页会话运行，关闭网页进程即停止内核；本页只开关系统代理。点节点即可切换线路。</p>
     </div>
-    <div class="seg" id="mode-seg" role="group" aria-label="分流模式">
-      <button type="button" data-mode="rule" aria-pressed="false">规则</button>
-      <button type="button" data-mode="global" aria-pressed="false">全局</button>
-      <button type="button" data-mode="direct" aria-pressed="false">直连</button>
+    <div class="hero-controls">
+      <div class="seg" id="mode-seg" role="group" aria-label="分流模式">
+        <button type="button" data-mode="rule" aria-pressed="false">规则</button>
+        <button type="button" data-mode="global" aria-pressed="false">全局</button>
+        <button type="button" data-mode="direct" aria-pressed="false">直连</button>
+      </div>
+      <div class="seg" id="dns-seg" role="group" aria-label="直连 DNS">
+        <button type="button" data-dns="0" aria-pressed="true" title="使用订阅里的直连 DNS">DNS 默认</button>
+        <button type="button" data-dns="1" aria-pressed="false" title="直连出口改用系统 DNS；切换会重启内核">DNS 系统</button>
+      </div>
     </div>
   </section>
 
@@ -227,6 +234,7 @@ button:focus-visible,input:focus-visible,.seg button:focus-visible,.node:focus-v
     <div class="stat"><div class="k">内核</div><div class="v" id="v-kernel">-</div></div>
     <div class="stat"><div class="k">系统代理</div><div class="v" id="v-proxy">-</div></div>
     <div class="stat"><div class="k">分流模式</div><div class="v" id="v-mode">-</div></div>
+    <div class="stat"><div class="k">直连 DNS</div><div class="v" id="v-dns">-</div></div>
     <div class="stat"><div class="k">代理端口</div><div class="v" id="v-port">-</div></div>
   </section>
 
@@ -419,6 +427,16 @@ button:focus-visible,input:focus-visible,.seg button:focus-visible,.node:focus-v
       var m = buttons[i].getAttribute('data-mode');
       buttons[i].setAttribute('aria-pressed', m === mode ? 'true' : 'false');
     }
+  }
+
+  function setDnsUI(on){
+    var enabled = !!on;
+    var buttons = document.querySelectorAll('#dns-seg [data-dns]');
+    for (var i = 0; i < buttons.length; i++){
+      var v = buttons[i].getAttribute('data-dns') === '1';
+      buttons[i].setAttribute('aria-pressed', v === enabled ? 'true' : 'false');
+    }
+    setText('v-dns', enabled ? '系统' : '默认');
   }
 
   function selectNode(groupName, nodeName){
@@ -631,6 +649,7 @@ button:focus-visible,input:focus-visible,.seg button:focus-visible,.node:focus-v
       setText('v-mode', s.mode || '-');
       setText('v-port', s.mixedPort || '-');
       setModeUI(String(s.mode || '').toLowerCase());
+      setDnsUI(!!s.dnsSystem);
 
       seedDelaysFromGroups(s.groups);
 
@@ -766,6 +785,32 @@ button:focus-visible,input:focus-visible,.seg button:focus-visible,.node:focus-v
     });
   }
 
+  function setDnsBusy(on){
+    var buttons = document.querySelectorAll('#dns-seg [data-dns]');
+    for (var i = 0; i < buttons.length; i++) buttons[i].disabled = !!on;
+  }
+
+  function changeDnsSystem(enabled){
+    if (!needToken() || busy.dns) return;
+    busy.dns = true;
+    setDnsBusy(true);
+    api('/api/dns-system', { enabled: !!enabled }).then(function(r){
+      busy.dns = false;
+      setDnsBusy(false);
+      if (r && r.ok){
+        setDnsUI(!!r.dnsSystem);
+        toast(r.dnsSystem
+          ? (r.restarted ? '直连 DNS 已改用系统（内核已重启）' : '直连 DNS 已改用系统')
+          : (r.restarted ? '直连 DNS 已恢复默认（内核已重启）' : '直连 DNS 已恢复默认'), 'ok');
+      } else toast(errText(r, '切换直连 DNS 失败'), 'err');
+      refresh();
+    }).catch(function(e){
+      busy.dns = false;
+      setDnsBusy(false);
+      toast(String(e), 'err');
+    });
+  }
+
   document.getElementById('b-proxy-on').onclick = function(){
     action('/api/proxy/on', {}, '开代理', this);
   };
@@ -780,6 +825,13 @@ button:focus-visible,input:focus-visible,.seg button:focus-visible,.node:focus-v
   for (var i = 0; i < modeBtns.length; i++){
     modeBtns[i].onclick = function(){
       changeMode(this.getAttribute('data-mode'));
+    };
+  }
+
+  var dnsBtns = document.querySelectorAll('#dns-seg [data-dns]');
+  for (var j = 0; j < dnsBtns.length; j++){
+    dnsBtns[j].onclick = function(){
+      changeDnsSystem(this.getAttribute('data-dns') === '1');
     };
   }
 

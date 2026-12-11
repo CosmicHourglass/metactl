@@ -226,7 +226,7 @@ async function run(ctx, args, opts) {
     const out = { groups };
     logger.json(out);
     if (!groups.length) {
-      logger.warn('订阅里没有策略组，请执行 metactl init 更新订阅');
+      logger.warn('订阅里没有策略组，请更新 profile.yaml 或执行 metactl sub');
       return out;
     }
     logger.info(`策略组（${groups.length} 个）:`);

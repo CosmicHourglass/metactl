@@ -57,7 +57,7 @@ async function ensure(ctx, mirror, names) {
         retries: 1,
         errorCode: 'E_KERNEL_DOWNLOAD_FAILED',
         errorMessage: `下载 ${f.name} 失败`,
-        errorHint: '可指定 --mirror <镜像前缀>，或手动把文件放到 .runtime/data/ 后重试 init',
+        errorHint: '可指定 --mirror <镜像前缀>，或手动把文件放到 .runtime/data/ 后重试 start/connect',
       });
       fs.renameSync(tmp, final);
       count++;

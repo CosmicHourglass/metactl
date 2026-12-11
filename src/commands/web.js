@@ -10,6 +10,7 @@ const proxy = require('../proxy');
 const session = require('../session');
 const logtail = require('../logtail');
 const lifecycle = require('../lifecycle');
+const dnsDirect = require('../dns-direct');
 
 async function run(ctx, args, opts) {
   const { logger } = ctx;
@@ -53,18 +54,20 @@ async function run(ctx, args, opts) {
   };
 
   try {
-    lifecycle.ensureReady(ctx.p);
-    const st0 = proc.status(ctx);
-    if (st0.running) {
-      logger.info(`内核已在运行 (PID ${st0.pid})，由本网页会话接管`);
+    // startKernel 会从 profile.yaml 重新生成配置；有变或 --dns-system 时重启已运行内核
+    const rec = await lifecycle.startKernel(ctx, opts);
+    if (rec.reused) {
+      logger.info(`内核已在运行 (PID ${rec.pid})，由本网页会话接管`);
     } else {
-      const rec = await lifecycle.startKernel(ctx);
       logger.ok(`内核已启动 (PID ${rec.pid})`);
     }
     // 内核就位即开始转发它的 warning/error 到本会话控制台；历史日志不回放
     stopTail = logtail.start(ctx);
 
-    server = await web.startServer(ctx, { port: opts.port });
+    server = await web.startServer(ctx, {
+      port: opts.port,
+      dnsSystem: dnsDirect.wantsDnsSystem(opts),
+    });
     // 地址里带令牌，不能落进日志文件
     logger.raw(`  OK  网页控制台已启动: ${server.url}`);
     logger.info('常驻会话：内核随本进程运行；页面里只开关系统代理；按 Ctrl+C 停止');
@@ -85,6 +88,14 @@ async function run(ctx, args, opts) {
       // 内核死了只收代理，网页保持在线，页面轮询会反映状态
       try { proxy.repair(ctx, false); } catch (_) { /* ignore */ }
       logger.warn('内核意外退出，已尝试关闭系统代理；请重启本会话或执行 metactl start');
+    }, {
+      // 页面切换直连 DNS 会故意停核再起；忽略停机空窗与刚重启后的短暂抖动
+      shouldIgnore: () => {
+        const s = server && server.session;
+        if (!s) return false;
+        if (s.kernelRestarting) return true;
+        return !!(s.kernelRestartIgnoreUntil && Date.now() < s.kernelRestartIgnoreUntil);
+      },
     });
 
     // 把 HTTP 服务的 SIGINT 处理交给 session.waitForExit，避免双重监听打架：

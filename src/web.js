@@ -21,6 +21,10 @@ const { PAGE } = require('./web-page');
 const { fail } = require('./errors');
 const { resolveExe } = require('./system');
 
+function syncDnsOpt(ctx, enabled) {
+  ctx.opts = Object.assign({}, ctx.opts || {}, { dnsSystem: !!enabled });
+}
+
 const HOST = '127.0.0.1';
 const MAX_BODY = 64 * 1024;
 const COOKIE_NAME = 'metactl_token';
@@ -103,7 +107,7 @@ function groupRowsFull(proxies) {
   });
 }
 
-async function statusPayload(ctx) {
+async function statusPayload(ctx, session) {
   const st = proc.status(ctx);
   const px = safeProxyState(ctx);
   const out = {
@@ -114,6 +118,8 @@ async function statusPayload(ctx) {
     mixedPort: ctx.cfg.ports.mixedPort,
     controller: ctx.cfg.ports.externalController,
     mode: ctx.cfg.mode,
+    // 会话内存态：不落盘；页面用它回显「直连 DNS」开关
+    dnsSystem: !!(session && session.dnsSystem),
     version: null,
     groups: [],
   };
@@ -146,7 +152,7 @@ async function speedPayload(ctx, body) {
   const groups = speed.collectGroups(proxies);
   if (!groups.length) {
     fail('E_SPEED_NO_NODES', '订阅里没有可测速的代理组',
-      '请执行 metactl init 更新订阅');
+      '请更新 profile.yaml 或执行 metactl sub 后重新连接');
   }
   // body.group：字符串或数组，只测指定组；缺省仍全量测速
   let only = null;
@@ -233,8 +239,79 @@ async function setMode(ctx, body) {
   return { ok: true, mode: r.mode };
 }
 
-async function handleApi(ctx, pathname, req, body) {
-  if (pathname === '/api/status' && req.method === 'GET') return statusPayload(ctx);
+function delay(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+// stop 之后端口可能还占着（Windows 常见）；短暂重试，避免切回「DNS 默认」时起不来、内核停在半路。
+async function startKernelWithRetry(ctx, attempts) {
+  const n = attempts || 3;
+  let last = null;
+  for (let i = 0; i < n; i++) {
+    try {
+      await proc.start(ctx);
+      return;
+    } catch (e) {
+      last = e;
+      if (e && e.code === 'E_ALREADY_RUNNING') return;
+      // 端口未释放 / 健康检查抖动：等一下再试
+      if (i + 1 < n) await delay(250 * (i + 1));
+    }
+  }
+  throw last;
+}
+
+// 直连 DNS 覆写只能靠换配置重启内核；系统代理保持不动（短暂中断可接受）
+async function setDnsSystem(ctx, session, body) {
+  if (!body || typeof body.enabled !== 'boolean') {
+    fail('E_USAGE', '缺少 enabled 布尔字段', '请求体示例：{"enabled":true}');
+  }
+  const enabled = body.enabled;
+  const prev = !!session.dnsSystem;
+  if (prev === enabled) {
+    return { ok: true, dnsSystem: enabled, restarted: false };
+  }
+
+  session.dnsSystem = enabled;
+  syncDnsOpt(ctx, enabled);
+
+  let restarted = false;
+  if (proc.status(ctx).running) {
+    // 告知 watchKernel：这段 stop→start 是预期内的；成功后再给一小段宽限，
+    // 避免 finally 清旗后的空窗被判成「内核意外退出」。
+    session.kernelRestarting = true;
+    try {
+      await proc.stop(ctx);
+      await delay(200);
+      try {
+        await startKernelWithRetry(ctx, 3);
+        restarted = true;
+      } catch (e) {
+        // 新设置起不来：滚回旧 DNS 设置并尽量把内核拉起来，别让会话空转
+        session.dnsSystem = prev;
+        syncDnsOpt(ctx, prev);
+        try {
+          if (!proc.status(ctx).running) {
+            await delay(200);
+            await startKernelWithRetry(ctx, 3);
+          }
+        } catch (_) { /* 恢复失败不掩盖原始错误 */ }
+        throw e;
+      }
+    } finally {
+      session.kernelRestartIgnoreUntil = Date.now() + 8000;
+      session.kernelRestarting = false;
+    }
+  }
+
+  try {
+    ctx.logger.audit(`页面操作: 直连 DNS → ${enabled ? 'system' : '默认'}${restarted ? '（已重启内核）' : ''}`);
+  } catch (_) { /* ignore */ }
+  return { ok: true, dnsSystem: session.dnsSystem, restarted };
+}
+
+async function handleApi(ctx, pathname, req, body, session) {
+  if (pathname === '/api/status' && req.method === 'GET') return statusPayload(ctx, session);
 
   if (pathname === '/api/groups' && req.method === 'GET') {
     const proxies = await nodes.loadProxies(ctx);
@@ -293,10 +370,15 @@ async function handleApi(ctx, pathname, req, body) {
     return setMode(ctx, body);
   }
 
+  if (pathname === '/api/dns-system' && req.method === 'POST') {
+    return setDnsSystem(ctx, session, body);
+  }
+
   fail('E_USAGE', `未知接口: ${req.method} ${pathname}`, '可用接口见 README');
 }
 
-function makeHandler(ctx, token) {
+function makeHandler(ctx, token, session) {
+  const state = session || { dnsSystem: false };
   return async (req, res) => {
     let url;
     try { url = new URL(req.url, 'http://' + HOST); }
@@ -346,7 +428,7 @@ function makeHandler(ctx, token) {
     }
 
     try {
-      const out = await handleApi(ctx, pathname, req, body);
+      const out = await handleApi(ctx, pathname, req, body, state);
       json(res, 200, out);
     } catch (e) {
       json(res, 200, {
@@ -374,7 +456,12 @@ async function startServer(ctx, options) {
   }
 
   const token = crypto.randomBytes(16).toString('hex');
-  const server = http.createServer(makeHandler(ctx, token));
+  // 会话级开关：跟 web 进程同生共死，不写 config.json
+  const session = {
+    dnsSystem: !!(o.dnsSystem != null ? o.dnsSystem : (ctx.opts && ctx.opts.dnsSystem)),
+  };
+  syncDnsOpt(ctx, session.dnsSystem);
+  const server = http.createServer(makeHandler(ctx, token, session));
 
   // Node 16 没有 server.closeAllConnections()（18.2+ 才有），srv.close() 只关
   // 监听 socket，浏览器轮询的 keep-alive 连接会 ref 住事件循环——会话收尾
@@ -419,6 +506,7 @@ async function startServer(ctx, options) {
     host: HOST,
     url: 'http://' + HOST + ':' + port + '/?token=' + token,
     destroyConnections,
+    session,
   };
 }
 
@@ -438,5 +526,5 @@ function openBrowser(url) {
 
 module.exports = {
   HOST, startServer, openBrowser, makeHandler, statusPayload, groupRowsFull,
-  safeProxyState, clampPort, json, readBody,
+  safeProxyState, clampPort, json, readBody, setDnsSystem,
 };

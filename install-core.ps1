@@ -373,8 +373,10 @@ if (-not $SkipKernel) {
 Write-Host @"
 
 安装完成。请新开一个终端，然后运行：
-  metactl init --sub <你的订阅地址>
+  metactl sub --sub <你的订阅地址>
   metactl connect
+
+（也可把 Clash YAML 放到数据目录下 .runtime\profile.yaml 后直接 metactl connect）
 
 程序目录：$CurrentDir
 数据目录：$DataDir

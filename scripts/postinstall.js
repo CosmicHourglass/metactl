@@ -1,7 +1,7 @@
 'use strict';
 
 // npm 安装阶段：把启动器所在目录写入用户 PATH，并安装 mihomo 官方内核。
-// 装完新开终端即可直接敲 metactl，不需要先跑 init，也不需要先 npm link。
+// 装完新开终端即可直接敲 metactl，不需要先跑 sub，也不需要先 npm link。
 //
 // 语义：PATH 与内核下载失败都只警告、不阻断安装 —— 命令本身已可用，
 // 用户稍后执行 metactl kernel install 即可补装。这样任意一台 Windows 电脑
@@ -122,7 +122,7 @@ async function main() {
     try {
       say('正在安装随包附带的 mihomo 内核（无需联网）...');
       const info = await kernel.installBundled(ctx, bundled.exe, bundled.meta);
-      say(`内核就位 ${info.tag}，下一步：metactl init --sub <订阅地址>`);
+      say(`内核就位 ${info.tag}，下一步：metactl sub --sub <订阅地址>（或放入 profile.yaml 后 start/connect）`);
       return;
     } catch (err) {
       const code = (err && err.code) || 'E_UNKNOWN';
@@ -139,7 +139,7 @@ async function main() {
       compatible: envFlag('METACTL_COMPATIBLE') ? true : undefined,
       mirror: process.env.METACTL_MIRROR || undefined,
     });
-    say(`内核就位 ${info.tag}${info.skipped ? '（未重复下载）' : ''}，下一步：metactl init --sub <订阅地址>`);
+    say(`内核就位 ${info.tag}${info.skipped ? '（未重复下载）' : ''}，下一步：metactl sub --sub <订阅地址>（或放入 profile.yaml 后 start/connect）`);
   } catch (err) {
     // 安装阶段的网络问题不该让 npm install 失败：命令已可用，稍后补装内核即可。
     const code = (err && err.code) || 'E_UNKNOWN';

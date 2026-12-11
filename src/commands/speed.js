@@ -168,7 +168,7 @@ async function run(ctx, args, opts) {
   const groups = collectGroups(proxies);
   if (!groups.length) {
     fail('E_SPEED_NO_NODES', '订阅里没有可测速的代理组',
-      '请执行 metactl init 更新订阅，或确认订阅包含代理组');
+      '请更新 profile.yaml 或执行 metactl sub，并确认包含代理组');
   }
 
   const { chosen, universe } = pickGroups(groups, only);

@@ -13,7 +13,7 @@ function validate(ctx, configFile) {
       '请执行 metactl kernel install 安装内核');
   }
   if (!fs.existsSync(configFile)) {
-    fail('E_CONFIG_INVALID', '待校验的配置文件不存在', '请重新执行 metactl init');
+    fail('E_CONFIG_INVALID', '待校验的配置文件不存在', '请检查 profile.yaml 后重新 start/connect 或 metactl sub');
   }
   fs.mkdirSync(p.dataDir, { recursive: true });
   const absConfig = path.resolve(configFile);
@@ -27,7 +27,7 @@ function validate(ctx, configFile) {
     const lines = String(r.stderr || r.stdout || '')
       .split(/\r?\n/).filter((l) => l.trim()).slice(-15).join('\n');
     fail('E_CONFIG_INVALID', '生成的配置未通过 mihomo -t 校验',
-      `内核输出（末 15 行）:\n${lines || '(无输出)'}\n可编辑 .runtime/config.json 的 ports 后重试 init`);
+      `内核输出（末 15 行）:\n${lines || '(无输出)'}\n可编辑 .runtime/config.json 的 ports 后重试 start/connect`);
   }
   return true;
 }

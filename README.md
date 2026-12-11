@@ -27,9 +27,11 @@ npm i -g metactl
 ## 快速开始
 
 ```bat
-metactl init --sub "https://example.com/sub/<token>/clash#MySub"
+metactl sub --sub "https://example.com/sub/<token>/clash#MySub"
 metactl connect
 ```
+
+也可以直接把 Clash/mihomo YAML 放到运行态的 `profile.yaml`，再 `metactl connect`（无需 `sub`）。`start` / `connect` / `web` 会按 `profile.yaml` 重新生成配置。
 
 `connect` 是常驻会话：启动内核并开启系统代理，前台阻塞；按 `Ctrl+C` 自动关闭代理并停止内核。
 
@@ -48,7 +50,7 @@ metactl proxy on
 
 | 命令 | 说明 |
 | --- | --- |
-| `init --sub <地址>` | 添加订阅：拉取订阅、生成并校验配置（首次必填，之后可省略） |
+| `sub [--sub <地址>]` | 拉取/更新 URL 订阅并生成配置；无参仅当当前为 URL 来源。本地文件请直接替换 `profile.yaml` |
 | `connect` | 常驻会话：启动内核 + 开启系统代理，`Ctrl+C` 自动断开 |
 | `disconnect` | 一键断开：关闭系统代理 + 停止内核（硬杀残留用；`--force` 无法精确恢复时仍强行关闭） |
 | `env` | 输出代理环境变量（`HTTP_PROXY` 等；`--shell powershell` / `cmd`、`--json`） |
@@ -154,8 +156,10 @@ metactl uninstall --purge          # 连订阅快照与配置一起删除
 | 敲 `metactl` 提示找不到 | **重新打开一个新终端**；PATH 变更不会作用于已开着的窗口 |
 | 开机后连不上网 | 忘了 `proxy off` 就关机，执行 `metactl fix` |
 | `E_KERNEL_NOT_INSTALLED` | 重新安装，或执行 `metactl kernel install` |
-| `E_PORT_IN_USE` | 改 `.runtime/config.json` 的 `ports` 段后重新 `init` |
+| `E_PORT_IN_USE` | 改 `.runtime/config.json` 的 `ports` 段后重新 `start` / `connect` |
 | `E_SUB_INVALID_YAML` | 只支持原生 Clash YAML 明文订阅，请换对应格式的订阅链接 |
+| 没有配置 / 缺少 `profile.yaml` | 执行 `metactl sub --sub <地址>`，或把 YAML 放到 `.runtime\profile.yaml` 后 `connect` |
+| 无参 `metactl sub` 被拒绝 | 当前是本地 profile（非 URL 来源）；更新请带 `--sub <地址>`，或继续手改 `profile.yaml` |
 | `metactl` 命令被拦 / PATH 写入失败 | 在普通 cmd / PowerShell 终端运行；组策略拦截时手动把命令目录加入用户 PATH |
 
 ## 开发

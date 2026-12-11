@@ -15,34 +15,64 @@ const proxy = require('./proxy');
 const proxyEnv = require('./proxy-env');
 const session = require('./session');
 const logtail = require('./logtail');
+const dnsDirect = require('./dns-direct');
+const applyProfile = require('./apply-profile');
 const { fail } = require('./errors');
 
 function ensureReady(p) {
-  if (!fs.existsSync(p.mihomoExe) || !fs.existsSync(p.configYaml)) {
-    fail('E_NOT_INITIALIZED', '尚未初始化（缺少内核或生成配置）',
-      '请先执行 metactl init --sub <订阅地址>');
+  if (!fs.existsSync(p.mihomoExe)) {
+    fail('E_KERNEL_NOT_INSTALLED', '内核尚未安装',
+      '请执行 metactl kernel install 安装官方内核');
   }
+  if (!fs.existsSync(p.profileYaml)) {
+    fail('E_NOT_INITIALIZED', '没有配置（缺少 profile.yaml）',
+      '请将 Clash/mihomo YAML 放到 .runtime/profile.yaml，或执行 metactl sub --sub <订阅地址>');
+  }
+}
+
+// 启核前从 profile.yaml 生成配置；已在跑且配置有变（或 --dns-system）则重启。
+async function prepareKernel(ctx, opts) {
+  const o = opts || {};
+  ensureReady(ctx.p);
+  const applied = await applyProfile.applyProfile(ctx, { mirror: o.mirror });
+  const st = proc.status(ctx);
+  const needDns = dnsDirect.wantsDnsSystem(ctx) || dnsDirect.wantsDnsSystem(o);
+  let rec = null;
+  let started = false;
+  if (st.running && (applied.changed || needDns)) {
+    if (ctx.logger) {
+      if (needDns && !applied.changed) {
+        ctx.logger.info(`内核已在运行 (PID ${st.pid})，将按 --dns-system 重启以覆写直连 DNS`);
+      } else {
+        ctx.logger.info(`配置已更新，重启内核以加载新配置 (PID ${st.pid})`);
+      }
+    }
+    await proc.stop(ctx);
+    rec = await proc.start(ctx);
+    started = true;
+  } else if (st.running) {
+    rec = { pid: st.pid, startedAt: st.startedAt || null, version: null };
+  } else {
+    rec = await proc.start(ctx);
+    started = true;
+  }
+  return { applied, rec, started, reused: !started };
 }
 
 // 启动内核。节点选择不落盘，重启后就是订阅里的默认线路。
-async function startKernel(ctx) {
-  return await proc.start(ctx);
+async function startKernel(ctx, opts) {
+  const r = await prepareKernel(ctx, opts);
+  return Object.assign({}, r.rec, {
+    started: r.started,
+    reused: r.reused,
+    configChanged: r.applied.changed,
+  });
 }
 
 async function connect(ctx) {
-  const { p } = ctx;
-  ensureReady(p);
-
-  const st = proc.status(ctx);
-  let rec = null;
-  let started = false;
-  if (st.running) {
-    // 内核已经在跑就直接复用，不当成错误——重连系统代理是常见操作
-    rec = { pid: st.pid, startedAt: st.startedAt || null, version: null };
-  } else {
-    rec = await startKernel(ctx);
-    started = true;
-  }
+  const prepared = await prepareKernel(ctx);
+  const rec = prepared.rec;
+  const started = prepared.started;
 
   try {
     const pr = proxy.on(ctx, { silent: true });
@@ -191,4 +221,4 @@ async function hold(ctx, opts) {
   }
 }
 
-module.exports = { ensureReady, startKernel, connect, disconnect, hold };
+module.exports = { ensureReady, prepareKernel, startKernel, connect, disconnect, hold };
