@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.4.1
+
+### Changed
+- `metactl select`：交互编号选择与模糊匹配；网页端改为点选列表，选节点体验对齐
+
 ## 0.4.0
 
 ### Added
