@@ -17,6 +17,7 @@ const COMMANDS = {
   speed: require('./commands/speed'),
   route: require('./commands/route'),
   select: require('./commands/select'),
+  mode: require('./commands/mode'),
   connect: require('./commands/connect'),
   disconnect: require('./commands/disconnect'),
   env: require('./commands/env'),
@@ -116,6 +117,11 @@ function build() {
     .argument('[node]', '节点名（省略则列出该组候选）')
     .option('--flush', '切换后关闭已有连接，使新节点立即对当前流量生效')
     .action(makeHandler(program, 'select')));
+
+  addGlobals(program.command('mode')
+    .description(DESCRIPTIONS.mode)
+    .argument('[mode]', 'rule | global | direct（省略则查看当前）')
+    .action(makeHandler(program, 'mode')));
 
   addGlobals(program.command('connect')
     .description(DESCRIPTIONS.connect)

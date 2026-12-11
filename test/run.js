@@ -97,8 +97,9 @@ async function withFakeProcess(fakeExports, fn, modulePaths) {
 // 这两个模块在文件顶层就被 require，换掉它们之后必须把这些模块重新加载，
 // 否则它们手里还握着旧引用，mock 不会生效。
 const PROC_DEPENDENTS = [
-  '../src/nodes', '../src/lifecycle', '../src/session', '../src/web',
-  '../src/commands/select', '../src/commands/connect', '../src/commands/disconnect',
+  '../src/nodes', '../src/mode', '../src/lifecycle', '../src/session', '../src/web',
+  '../src/commands/select', '../src/commands/mode', '../src/commands/connect',
+  '../src/commands/disconnect',
   '../src/commands/web', '../src/commands/start', '../src/commands/restart',
   '../src/commands/proxy',
   // web 现在直接依赖 speed / route 里的纯函数，mock process 后必须一起重载
@@ -137,10 +138,10 @@ async function main() {
       'constants', 'errors', 'paths', 'config', 'logger', 'system', 'instance',
       'context', 'http', 'github', 'kernel', 'profile', 'yaml-patch', 'validate',
       'process', 'proxy', 'geodata', 'userpath', 'uninstall', 'cli',
-      'nodes', 'lifecycle', 'session', 'web', 'web-page', 'logtail',
+      'nodes', 'mode', 'lifecycle', 'session', 'session-events', 'web', 'web-page', 'logtail',
       'proxy-env', 'command-catalog', 'skill-install',
     ]) require('../src/' + m);
-    for (const c of ['init', 'kernel', 'fix', 'speed', 'route', 'select', 'connect',
+    for (const c of ['init', 'kernel', 'fix', 'speed', 'route', 'select', 'mode', 'connect',
       'disconnect', 'env', 'web', 'start', 'stop', 'restart', 'status', 'test', 'version',
       'proxy', 'skill', 'help', 'uninstall']) {
       require('../src/commands/' + c);
@@ -503,7 +504,7 @@ async function main() {
     for (const o of ['--force', '--arch', '--compatible', '--mirror']) {
       assert.ok(kernelOpts.includes(o), 'kernel 缺少选项 ' + o);
     }
-    for (const n of ['select', 'connect', 'disconnect', 'env', 'web', 'skill', 'help']) {
+    for (const n of ['select', 'mode', 'connect', 'disconnect', 'env', 'web', 'skill', 'help']) {
       assert.ok(names.includes(n), '缺少命令 ' + n);
     }
     assert.ok(optNames('disconnect').includes('--force'), 'disconnect 缺少 --force');
@@ -522,6 +523,7 @@ async function main() {
     assert.ok(optNames('web').includes('--quiet'), 'web 仍应有 --quiet');
     assert.ok(optNames('status').includes('--json'), 'status 等短命令仍应有 --json');
     assert.ok(optNames('fix').includes('--json'), 'fix 独立命令仍应有 --json');
+    assert.ok(optNames('mode').includes('--json'), 'mode 是短命令，应有 --json');
   });
 
   await t('常驻会话与 proxy 命令拒绝 --json', async () => {
@@ -1274,6 +1276,54 @@ async function main() {
     });
   });
 
+  await t('mode：查看当前 / 切换 / 非法值 / 内核未运行', async () => {
+    const p = paths.createPaths(path.join(TMP, 'mode'));
+    paths.ensureDirs(p);
+    const ctx = { p, cfg: config.load(p), logger: quietLogger, migration: { instanceId: 'x' } };
+    let mode = 'rule';
+    const fakeProc = {
+      status: () => ({ running: true, pid: 1 }),
+      controllerRequest: async (c, apiPath) => {
+        if (apiPath === '/configs') return { status: 200, data: { mode } };
+        return { status: 200, data: {} };
+      },
+      controllerPatch: async (c, apiPath, body) => {
+        if (apiPath === '/configs' && body && body.mode) {
+          mode = body.mode;
+          return { status: 204 };
+        }
+        return { status: 400, data: { message: 'bad' } };
+      },
+    };
+    await withModules({ '../src/process': fakeProc }, PROC_DEPENDENTS, async () => {
+      const modeCmd = require('../src/commands/mode');
+      const shown = await modeCmd.run(ctx, [], {});
+      assert.strictEqual(shown.mode, 'rule');
+      assert.strictEqual(shown.label, '规则');
+
+      const switched = await modeCmd.run(ctx, ['global'], {});
+      assert.strictEqual(switched.mode, 'global');
+      assert.strictEqual(switched.label, '全局');
+      assert.strictEqual(mode, 'global');
+
+      await modeCmd.run(ctx, ['direct'], {});
+      assert.strictEqual(mode, 'direct');
+      await modeCmd.run(ctx, ['rule'], {});
+      assert.strictEqual(mode, 'rule');
+
+      await assert.rejects(() => modeCmd.run(ctx, ['weird'], {}),
+        (e) => e && e.code === 'E_USAGE');
+    });
+
+    await withModules({
+      '../src/process': { status: () => ({ running: false, reason: 'no-pid' }) },
+    }, PROC_DEPENDENTS, async () => {
+      const modeCmd = require('../src/commands/mode');
+      await assert.rejects(() => modeCmd.run(ctx, ['global'], {}),
+        (e) => e && e.code === 'E_MODE_NO_KERNEL');
+    });
+  });
+
   await t('connect / disconnect：先内核后代理、先代理后内核', async () => {
     const p = paths.createPaths(path.join(TMP, 'connect'));
     paths.ensureDirs(p);
@@ -1517,6 +1567,43 @@ async function main() {
     }
   });
 
+  await t('session-events：跨进程操作回显到常驻会话，同 pid 不双打', async () => {
+    const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+    const logtail = require('../src/logtail');
+    const sessionEvents = require('../src/session-events');
+    const p = paths.createPaths(path.join(TMP, 'session-events'));
+    paths.ensureDirs(p);
+    // 启动前残留：会话开始应清空，不回放
+    fs.writeFileSync(p.sessionEvents,
+      JSON.stringify({ t: '2026-01-01T00:00:00.000Z', pid: 1, msg: 'old leftover' }) + '\n');
+    const lines = [];
+    const stop = logtail.start({ p, logger: quietLogger }, {
+      intervalMs: 30, dedupMs: 250,
+      onLine: (level, msg, ts) => lines.push(level + '|' + ts + '|' + msg),
+    });
+    try {
+      await delay(80);
+      assert.ok(!lines.some((l) => l.includes('old leftover')), '启动时应清空残留事件');
+
+      // 模拟另一个进程：pid 不同
+      fs.appendFileSync(p.sessionEvents,
+        JSON.stringify({ t: new Date().toISOString(), pid: process.pid + 999, msg: '分流模式 → global（全局）' }) + '\n');
+      await delay(120);
+      const audits = lines.filter((l) => l.startsWith('audit|'));
+      assert.ok(audits.some((l) => l.includes('CLI 操作: 分流模式 → global（全局）')),
+        '外进程事件应回显: ' + lines.join(' / '));
+
+      // 同 pid：模拟网页端已 audit 过，再写事件应跳过
+      const before = lines.length;
+      sessionEvents.emit({ p }, '同进程不应出现');
+      await delay(120);
+      assert.ok(!lines.slice(before).some((l) => l.includes('同进程不应出现')),
+        '同 pid 事件不应再打一遍');
+    } finally {
+      stop();
+    }
+  });
+
   await t('watchKernel：内核死亡时回调带上死因 reason', async () => {
     const delay = (ms) => new Promise((r) => setTimeout(r, ms));
     await withModules({
@@ -1755,7 +1842,7 @@ async function main() {
   await t('command-catalog：与 help 同源且含关键命令', () => {
     const catalog = require('../src/command-catalog');
     const names = catalog.list().map((c) => c.name);
-    for (const n of ['connect', 'disconnect', 'env', 'skill', 'help', 'status']) {
+    for (const n of ['connect', 'disconnect', 'env', 'skill', 'help', 'status', 'mode']) {
       assert.ok(names.includes(n), 'catalog 缺少 ' + n);
     }
     const desc = catalog.descriptions();

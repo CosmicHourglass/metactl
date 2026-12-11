@@ -14,6 +14,7 @@ const COMMANDS = [
   { name: 'proxy', summary: 'on=前台代理会话；off/fix=关代理或救网', usage: 'metactl proxy <on|off|fix> [--force]' },
   { name: 'fix', summary: '断网自救：清除关机残留的 metactl 系统代理，一键恢复上网', usage: 'metactl fix [--force]' },
   { name: 'select', summary: '切换线路：查看策略组、查看候选节点、把某组切到指定节点', usage: 'metactl select [组] [节点] [--flush]' },
+  { name: 'mode', summary: '切换分流模式：规则 / 全局 / 直连（只影响当前内核，不落盘）', usage: 'metactl mode [rule|global|direct]' },
   { name: 'speed', summary: '节点延迟测速：全量节点按延迟排行（需内核正在运行）', usage: 'metactl speed [--group <名>] [--url <地址>] [--timeout <ms>] [--limit <n>]' },
   { name: 'route', summary: '查看当前代理路线：系统代理、分流模式、策略组选中与连接命中的规则', usage: 'metactl route' },
   { name: 'web', summary: '常驻会话：拉起内核与本地网页端（页面只开关代理）', usage: 'metactl web [--port <端口>] [--no-open]' },

@@ -13,6 +13,7 @@
 // 本工具不做持久化，重启后连默认是明确的设计取舍。
 
 const proc = require('./process');
+const sessionEvents = require('./session-events');
 const { fail } = require('./errors');
 
 const SWITCHABLE_TYPE = 'selector';
@@ -99,6 +100,10 @@ async function switchNode(ctx, groupName, nodeName, opts) {
     const d = await proc.controllerDelete(ctx, '/connections');
     flushed = !!(d && (d.status === 204 || d.status === 200));
   }
+
+  // 广播给常驻会话控制台（另一个终端里的 connect / web / proxy on）
+  sessionEvents.emit(ctx,
+    `切换节点 ${groupName} → ${nodeName}` + (flushed ? '（已关闭旧连接）' : ''));
 
   return { group: groupName, node: nodeName, now, confirmed, flushed };
 }

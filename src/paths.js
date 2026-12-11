@@ -118,6 +118,8 @@ function createPaths(root) {
     logOut: path.join(rt, 'logs', 'mihomo.log'),
     logErr: path.join(rt, 'logs', 'mihomo.err.log'),
     logCli: path.join(rt, 'logs', 'metactl.log'),
+    // 跨进程操作广播：另一个终端的 mode / select 等写入，常驻会话 logtail 尾随回显
+    sessionEvents: path.join(rt, 'logs', 'session.events'),
     tmpDir: path.join(rt, 'tmp'),
     dataDir: path.join(rt, 'data'),
   };

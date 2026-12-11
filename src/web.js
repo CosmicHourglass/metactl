@@ -14,6 +14,7 @@ const { spawn } = require('child_process');
 const proc = require('./process');
 const proxy = require('./proxy');
 const nodes = require('./nodes');
+const modeApi = require('./mode');
 const speed = require('./commands/speed');
 const route = require('./commands/route');
 const { PAGE } = require('./web-page');
@@ -23,7 +24,6 @@ const { resolveExe } = require('./system');
 const HOST = '127.0.0.1';
 const MAX_BODY = 64 * 1024;
 const COOKIE_NAME = 'metactl_token';
-const MODE_SET = new Set(['rule', 'global', 'direct']);
 const CONNECTIONS_CAP = 200;
 
 // 从 Cookie 里取令牌：用户从 metactl web 打开过一次之后，
@@ -219,24 +219,10 @@ async function closeConnections(ctx, body) {
 }
 
 async function setMode(ctx, body) {
-  const st = proc.status(ctx);
-  if (!st.running) {
-    fail('E_NOT_RUNNING', '内核未运行，无法切换分流模式', '请先一键连接或启动内核');
-  }
-  const mode = body && body.mode ? String(body.mode).toLowerCase() : '';
-  if (!MODE_SET.has(mode)) {
-    fail('E_USAGE', '分流模式无效', 'mode 只能是 rule、global 或 direct');
-  }
-  // 只改运行时，不写 config.json；重启后仍回配置默认值（与切换线路不落盘一致）
-  const r = await proc.controllerPatch(ctx, '/configs', { mode });
-  if (!r || (r.status !== 204 && r.status !== 200)) {
-    const detail = r && r.data && r.data.message ? String(r.data.message) : '';
-    fail('E_WEB_FAILED', '切换分流模式失败' + (detail ? '：' + detail : ''),
-      '请确认内核仍在运行后重试');
-  }
-  // 页面操作留痕：模式切换影响所有流量的走向，排查「怎么走错线了」时这是关键线索
-  try { ctx.logger.audit(`页面操作: 分流模式 → ${mode}`); } catch (_) { /* ignore */ }
-  return { ok: true, mode };
+  // 逻辑在 mode.js；网页只负责审计留痕，避免与 CLI 两套实现漂移
+  const r = await modeApi.set(ctx, body && body.mode);
+  try { ctx.logger.audit(`页面操作: 分流模式 → ${r.mode}`); } catch (_) { /* ignore */ }
+  return { ok: true, mode: r.mode };
 }
 
 async function handleApi(ctx, pathname, req, body) {

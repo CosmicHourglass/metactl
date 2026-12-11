@@ -50,8 +50,11 @@ node scripts/build-bundle.js --help
   bin/kernel.json          # 内核元信息（tag / sha256 / arch / exeSha256）
   state/instance.json  # 机器+路径指纹
   state/mihomo.pid     # 进程记录
+  state/session.lock   # 常驻会话互斥锁
   state/proxy-backup.json
-  logs/  data/  tmp/
+  logs/mihomo.log / mihomo.err.log / metactl.log
+  logs/session.events  # 跨进程操作广播（mode/select → 常驻会话控制台）
+  data/  tmp/
 ```
 
 `.runtime/` 含订阅 token 与控制器密钥，**不入库、不打包外发**（已在 `.gitignore`）。
@@ -71,7 +74,9 @@ node scripts/build-bundle.js --help
 
 **`metactl select`**（`src/nodes.js`）：读 `/proxies` 列策略组，`PUT /proxies/{组名}` 带 `{"name":"节点名"}` 切换。只有 `Selector` 类型的组能手动切——`URLTest`/`Fallback` 由内核自动挑，对它们切换会被内核拒绝，命令层提前拦下并说明原因。切换**只影响新建立的连接**，已有连接仍走原节点。**切换不落盘**：内核一重启就回到订阅里 select 组的第一个候选（默认线路），这是明确的设计取舍，不要再往回加持久化。
 
-**常驻会话**（`src/session.js`）：`connect` / `web` / `proxy on` 三条前台会话互斥（`state/session.lock`），代理是会话级资源——退出即尽量 `proxy.repair`。内核可持久（`start`）或随会话（`connect`/`web`）。
+**`metactl mode`**（`src/mode.js`）：`PATCH /configs` 切分流模式（`rule` / `global` / `direct`）。CLI 与网页端共用同一模块；**只改运行时、不落盘**，重启后回到配置默认值。
+
+**常驻会话**（`src/session.js`）：`connect` / `web` / `proxy on` 三条前台会话互斥（`state/session.lock`），代理是会话级资源——退出即尽量 `proxy.repair`。内核可持久（`start`）或随会话（`connect`/`web`）。常驻期间 `logtail` 除转发内核 warn/error 外，还尾随 `logs/session.events`：另一个终端里的 `mode` / `select` 成功后写入该文件，会话控制台以 `AUD CLI 操作: …` 回显；同进程（网页端）已即时 `logger.audit`，按 pid 跳过避免双打。
 
 **`metactl connect` / `metactl disconnect`**（`src/lifecycle.js`）：`connect` CLI 走 `hold`（connect + 阻塞 + disconnect）；`lifecycle.connect` / `disconnect` 本身仍是非阻塞短操作。**顺序不可颠倒**——连接时先起内核再开代理，断开时先关代理再停内核。断开用 `proxy.repair()` 而不是 `proxy.off()`。连接时若代理没开成，会把本次启动的内核收回去。
 
