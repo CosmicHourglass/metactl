@@ -113,9 +113,10 @@ function build() {
 
   addGlobals(program.command('select')
     .description(DESCRIPTIONS.select)
-    .argument('[group]', '策略组名（省略则列出所有组）')
-    .argument('[node]', '节点名（省略则列出该组候选）')
+    .argument('[group]', '策略组名（省略则列出所有组；支持模糊匹配）')
+    .argument('[node]', '节点名（省略则列出该组候选；支持模糊匹配）')
     .option('--flush', '切换后关闭已有连接，使新节点立即对当前流量生效')
+    .option('--test', '列出或交互选择前先对该组节点测速')
     .action(makeHandler(program, 'select')));
 
   addGlobals(program.command('mode')

@@ -509,6 +509,7 @@ async function main() {
     }
     assert.ok(optNames('disconnect').includes('--force'), 'disconnect 缺少 --force');
     assert.ok(optNames('select').includes('--flush'), 'select 缺少 --flush');
+    assert.ok(optNames('select').includes('--test'), 'select 缺少 --test');
     assert.ok(optNames('env').includes('--shell'), 'env 缺少 --shell');
     assert.ok(optNames('skill').includes('--to'), 'skill 缺少 --to');
     assert.ok(optNames('skill').includes('--scope'), 'skill 缺少 --scope');
@@ -1190,12 +1191,42 @@ async function main() {
     assert.strictEqual(r.pointsToMetactl({ enabled: false, server: '127.0.0.1:17890' }, { ports: { mixedPort: 17890 } }), false);
   });
 
+  await t('nodes：enrichment / matchName / parseChoiceIndex', () => {
+    const nodes = require('../src/nodes');
+    const proxies = {
+      '节点选择': { type: 'Selector', now: '香港 1', all: ['香港 1', '香港 2', '日本'] },
+      '香港 1': { type: 'Vmess', history: [{ delay: 88 }] },
+      '香港 2': { type: 'Trojan', history: [{ delay: 12000 }] },
+      '日本': { type: 'ss' },
+    };
+    const enriched = nodes.enrichCandidates(proxies, ['香港 1', '香港 2', '日本']);
+    assert.deepStrictEqual(enriched, [
+      { name: '香港 1', type: 'Vmess', delay: 88 },
+      { name: '香港 2', type: 'Trojan', delay: 12000 },
+      { name: '日本', type: 'ss', delay: null },
+    ]);
+    const detail = nodes.groupDetail(proxies, '节点选择');
+    assert.strictEqual(detail.candidates[0].name, '香港 1');
+    assert.strictEqual(detail.candidates[0].delay, 88);
+
+    assert.strictEqual(nodes.matchName(['香港 1', '香港 2', '日本'], '日本', 'node'), '日本');
+    assert.strictEqual(nodes.matchName(['节点选择', '自动选择'], '节点', 'group'), '节点选择');
+    assert.throws(() => nodes.matchName(['香港 1', '香港 2'], '香港', 'node'),
+      (e) => e && e.code === 'E_SELECT_AMBIGUOUS');
+    assert.throws(() => nodes.matchName(['A', 'B'], 'C', 'node'),
+      (e) => e && e.code === 'E_SELECT_BAD_NODE');
+
+    assert.strictEqual(nodes.parseChoiceIndex('2', 3), 1);
+    assert.strictEqual(nodes.parseChoiceIndex('q', 3), null);
+    assert.throws(() => nodes.parseChoiceIndex('9', 3), (e) => e && e.code === 'E_USAGE');
+  });
+
   await t('select 切换线路：列组 / 列候选 / 切换并记住', async () => {
     const calls = [];
     const proxies = {
       '节点选择': { type: 'Selector', now: '自动选择', all: ['自动选择', '香港 1', '香港 2'] },
       '自动选择': { type: 'URLTest', now: '香港 1', all: ['香港 1', '香港 2'] },
-      '香港 1': { type: 'Vmess' },
+      '香港 1': { type: 'Vmess', history: [{ delay: 100 }] },
       '香港 2': { type: 'Vmess' },
     };
     const p = paths.createPaths(path.join(TMP, 'select'));
@@ -1224,14 +1255,22 @@ async function main() {
       assert.strictEqual(out1.groups.filter((g) => g.switchable).length, 1, '只有 Selector 组可切');
 
       const out2 = await select.run(ctx, ['节点选择'], {});
-      assert.deepStrictEqual(out2.group.candidates, ['自动选择', '香港 1', '香港 2']);
+      assert.deepStrictEqual(out2.group.candidates, [
+        { name: '自动选择', type: 'URLTest', delay: null },
+        { name: '香港 1', type: 'Vmess', delay: 100 },
+        { name: '香港 2', type: 'Vmess', delay: null },
+      ]);
 
       const out3 = await select.run(ctx, ['节点选择', '香港 2'], {});
       assert.strictEqual(out3.selected.now, '香港 2');
       assert.strictEqual(out3.selected.confirmed, true);
 
+      // 模糊匹配：组名 / 节点名子串唯一即可
+      const out4 = await select.run(ctx, ['节点', '香港 1'], {});
+      assert.strictEqual(out4.selected.node, '香港 1');
+
       const puts = calls.filter((c) => c[0] === 'PUT');
-      assert.strictEqual(puts.length, 1);
+      assert.strictEqual(puts.length, 2);
       assert.strictEqual(puts[0][1], '/proxies/' + encodeURIComponent('节点选择'));
       assert.deepStrictEqual(puts[0][2], { name: '香港 2' });
 
@@ -1265,6 +1304,8 @@ async function main() {
         (e) => e && e.code === 'E_SELECT_BAD_NODE');
       await assert.rejects(() => select.run(ctx, ['自动组', 'B'], {}),
         (e) => e && e.code === 'E_SELECT_NOT_SWITCHABLE');
+      await assert.rejects(() => select.run(ctx, ['主组', '   '], {}),
+        (e) => e && e.code === 'E_SELECT_BAD_NODE');
     });
 
     await withModules({
@@ -1273,6 +1314,37 @@ async function main() {
       const select = require('../src/commands/select');
       await assert.rejects(() => select.run(ctx, [], {}),
         (e) => e && e.code === 'E_SELECT_NO_KERNEL');
+    });
+  });
+
+  await t('select --test：组内测速后按延迟排序', async () => {
+    const proxies = {
+      '主组': { type: 'Selector', now: 'A', all: ['A', 'B'] },
+      A: { type: 'ss' },
+      B: { type: 'ss' },
+    };
+    const p = paths.createPaths(path.join(TMP, 'select-test'));
+    paths.ensureDirs(p);
+    const ctx = { p, cfg: config.load(p), logger: quietLogger, migration: { instanceId: 'x' } };
+    const fakeProc = {
+      status: () => ({ running: true, pid: 1 }),
+      controllerRequest: async (c, apiPath) => {
+        if (apiPath === '/proxies') return { status: 200, data: { proxies } };
+        const delay = /^\/proxies\/([^/]+)\/delay\?/.exec(apiPath);
+        if (delay) {
+          const name = decodeURIComponent(delay[1]);
+          return { status: 200, data: { delay: name === 'A' ? 300 : 50 } };
+        }
+        return { status: 200, data: {} };
+      },
+    };
+    await withModules({ '../src/process': fakeProc }, PROC_DEPENDENTS, async () => {
+      const select = require('../src/commands/select');
+      const out = await select.run(ctx, ['主组'], { test: true });
+      assert.strictEqual(out.group.candidates[0].name, 'B', '延迟低的应排前');
+      assert.strictEqual(out.group.candidates[0].delay, 50);
+      assert.strictEqual(out.group.candidates[1].name, 'A');
+      assert.strictEqual(out.group.candidates[1].delay, 300);
     });
   });
 
@@ -1712,6 +1784,8 @@ async function main() {
         assert.strictEqual(page.status, 200);
         assert.ok(page.body.includes('metactl'), '应返回操作页面');
         assert.ok(page.body.includes('开代理'), '页面应有开代理按钮');
+        assert.ok(page.body.includes('测速全部'), '页面应有全量测速');
+        assert.ok(page.body.includes('搜索节点'), '页面应有节点搜索');
         assert.ok(!page.body.includes('一键连接'), '页面不应再有一键连接');
 
         // 没有令牌一律拒绝：防止本机上的网页越权调用
@@ -1735,7 +1809,10 @@ async function main() {
         assert.strictEqual(sj.ok, true);
         assert.strictEqual(sj.running, true);
         assert.strictEqual(sj.groups.length, 1);
-        assert.deepStrictEqual(sj.groups[0].candidates, ['A', 'B']);
+        assert.deepStrictEqual(sj.groups[0].candidates, [
+          { name: 'A', type: 'ss', delay: null },
+          { name: 'B', type: 'ss', delay: null },
+        ]);
 
         const sel = await call('POST', '/api/select', { group: '主组', node: 'B' }, auth);
         const selj = JSON.parse(sel.body);
@@ -1773,6 +1850,12 @@ async function main() {
         assert.strictEqual(speedJ.ok, true);
         assert.ok(speedJ.stats.total >= 2);
         assert.ok(speedJ.results.length >= 1);
+
+        const speedGroup = await call('POST', '/api/speed', { group: '主组' }, auth);
+        const speedGroupJ = JSON.parse(speedGroup.body);
+        assert.strictEqual(speedGroupJ.ok, true);
+        assert.ok(speedGroupJ.stats.total >= 2);
+        assert.ok(speedGroupJ.results.some((r) => r.name === 'B'));
 
         const proxyOff = await call('POST', '/api/proxy/off', {}, auth);
         const proxyOffJ = JSON.parse(proxyOff.body);

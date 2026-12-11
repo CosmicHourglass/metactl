@@ -114,7 +114,7 @@ button.busy::after{
 }
 button.primary.busy::after{color:#fff}
 button:disabled{opacity:.5; cursor:not-allowed; transform:none}
-button:focus-visible,select:focus-visible,.seg button:focus-visible{
+button:focus-visible,input:focus-visible,.seg button:focus-visible,.node:focus-visible,.g-toggle:focus-visible{
   outline:2px solid var(--accent); outline-offset:2px;
 }
 @keyframes spin{to{transform:rotate(360deg)}}
@@ -129,24 +129,55 @@ button:focus-visible,select:focus-visible,.seg button:focus-visible{
   padding:14px 16px; box-shadow:var(--shadow); backdrop-filter:blur(8px);
 }
 .g .head,.c .head{display:flex; align-items:baseline; gap:10px; flex-wrap:wrap}
+.g-toggle{
+  display:flex; align-items:baseline; gap:10px; flex-wrap:wrap; width:100%;
+  border:0; background:transparent; padding:0; margin:0; text-align:left;
+  color:inherit; cursor:pointer; font:inherit;
+}
+.g-toggle .chev{
+  font-family:var(--mono); font-size:12px; color:var(--muted); width:1.2em;
+}
 .g .name,.c .host{font-weight:650}
-.g .type,.c .tag{
+.g .type,.c .tag,.node .ntype{
   font-size:11px; color:var(--dim); border:1px solid var(--line);
   border-radius:999px; padding:1px 8px;
 }
 .g .now,.c .meta{font-size:12px; color:var(--dim); margin-left:auto}
 .g .now b{color:var(--accent); font-weight:650}
-.g .row,.c .row{display:flex; gap:10px; margin-top:12px; align-items:center}
-select{
-  flex:1; font:inherit; padding:8px 10px; border-radius:10px; min-width:0;
+.g .tools{
+  display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:12px;
+}
+.g .tools input[type="search"]{
+  flex:1 1 140px; min-width:0; font:inherit; padding:7px 10px; border-radius:10px;
   border:1px solid var(--line); background:var(--panel-solid); color:var(--fg);
 }
+.g .tools .sort{
+  font:inherit; padding:7px 10px; border-radius:10px; border:1px solid var(--line);
+  background:var(--panel-solid); color:var(--fg);
+}
+.g .tools button{padding:7px 12px; font-size:12px}
+.nodes{display:grid; gap:4px; margin-top:10px; max-height:420px; overflow:auto}
+.node{
+  display:flex; align-items:center; gap:10px; width:100%;
+  padding:8px 10px; border-radius:10px; border:1px solid transparent;
+  background:transparent; color:inherit; font:inherit; text-align:left; cursor:pointer;
+}
+.node:hover{background:color-mix(in srgb, var(--accent-soft) 55%, transparent)}
+.node.active{
+  border-color:color-mix(in srgb, var(--accent) 45%, var(--line));
+  background:color-mix(in srgb, var(--accent-soft) 70%, transparent);
+}
+.node.readonly{cursor:default}
+.node.readonly:hover{background:transparent}
+.node .nname{flex:1; min-width:0; word-break:break-all}
+.node .mark{font-size:11px; color:var(--accent); font-weight:650}
 .delay{
-  font-family:var(--mono); font-size:11px; min-width:3.6em; text-align:right; color:var(--muted);
+  font-family:var(--mono); font-size:11px; min-width:4.2em; text-align:right; color:var(--muted);
 }
 .delay.ok{color:var(--ok)} .delay.mid{color:var(--warn)} .delay.bad{color:var(--bad)}
 .tip{font-size:12px; color:var(--dim); margin:8px 0 0}
 .empty{color:var(--muted); font-size:13px; padding:8px 2px}
+.c .row{display:flex; gap:10px; margin-top:12px; align-items:center}
 .c .chains{font-size:12px; color:var(--dim); margin-top:8px; word-break:break-all}
 .c .bytes{font-family:var(--mono); font-size:11px; color:var(--muted)}
 #toast{
@@ -183,7 +214,7 @@ select{
   <section class="hero">
     <div class="lead">
       <h2>分流与代理</h2>
-      <p>内核随网页会话运行，关闭网页进程即停止内核；本页只开关系统代理。</p>
+      <p>内核随网页会话运行，关闭网页进程即停止内核；本页只开关系统代理。点节点即可切换线路。</p>
     </div>
     <div class="seg" id="mode-seg" role="group" aria-label="分流模式">
       <button type="button" data-mode="rule" aria-pressed="false">规则</button>
@@ -202,7 +233,7 @@ select{
   <section class="toolbar">
     <button id="b-proxy-on" class="primary">开代理</button>
     <button id="b-proxy-off">关代理</button>
-    <button id="b-speed">测速</button>
+    <button id="b-speed">测速全部</button>
     <button id="b-refresh" class="ghost">刷新</button>
   </section>
 
@@ -219,6 +250,8 @@ select{
 (function(){
   var TOKEN = '';
   var delayMap = Object.create(null);
+  var groupUI = Object.create(null);
+  var lastGroups = [];
   var pollTimer = null;
   var busy = Object.create(null);
 
@@ -307,6 +340,27 @@ select{
     return (n / 1048576).toFixed(1) + ' MB';
   }
 
+  function uiState(name){
+    if (!groupUI[name]){
+      groupUI[name] = { open: false, filter: '', sort: 'default' };
+    }
+    return groupUI[name];
+  }
+
+  function seedDelaysFromGroups(groups){
+    (groups || []).forEach(function(g){
+      (g.candidates || []).forEach(function(c){
+        var name = typeof c === 'string' ? c : c.name;
+        var delay = typeof c === 'object' && c && typeof c.delay === 'number' ? c.delay : null;
+        if (!name || delay == null) return;
+        if (delayMap[name] && delayMap[name].state === 'measured') return;
+        if (delay >= 100000) delayMap[name] = { state: 'error', delay: null };
+        else if (delay === 0 || delay >= 10000) delayMap[name] = { state: 'timeout', delay: null };
+        else delayMap[name] = { state: 'measured', delay: delay };
+      });
+    });
+  }
+
   function delayLabel(name){
     var d = delayMap[name];
     if (!d) return { text: '-', cls: 'delay' };
@@ -319,6 +373,46 @@ select{
     return { text: '-', cls: 'delay' };
   }
 
+  function normalizeCandidates(raw){
+    return (raw || []).map(function(c){
+      if (typeof c === 'string') return { name: c, type: '', delay: null };
+      return {
+        name: String(c.name || ''),
+        type: c.type ? String(c.type) : '',
+        delay: typeof c.delay === 'number' ? c.delay : null
+      };
+    }).filter(function(c){ return !!c.name; });
+  }
+
+  function filterSortNodes(list, st){
+    var q = String(st.filter || '').trim().toLowerCase();
+    var out = list.slice();
+    if (q){
+      out = out.filter(function(c){
+        return c.name.toLowerCase().indexOf(q) >= 0
+          || (c.type && c.type.toLowerCase().indexOf(q) >= 0);
+      });
+    }
+    if (st.sort === 'name'){
+      out.sort(function(a, b){ return a.name.localeCompare(b.name); });
+    } else if (st.sort === 'delay'){
+      out.sort(function(a, b){
+        var da = delayMap[a.name];
+        var db = delayMap[b.name];
+        function rank(d){
+          if (!d) return 2;
+          if (d.state === 'measured' && typeof d.delay === 'number') return 0;
+          return 1;
+        }
+        var ra = rank(da), rb = rank(db);
+        if (ra !== rb) return ra - rb;
+        if (ra === 0) return da.delay - db.delay;
+        return a.name.localeCompare(b.name);
+      });
+    }
+    return out;
+  }
+
   function setModeUI(mode){
     var buttons = document.querySelectorAll('#mode-seg [data-mode]');
     for (var i = 0; i < buttons.length; i++){
@@ -327,64 +421,139 @@ select{
     }
   }
 
+  function selectNode(groupName, nodeName){
+    if (busy.select) return;
+    busy.select = true;
+    api('/api/select', { group: groupName, node: nodeName }).then(function(r){
+      busy.select = false;
+      if (r && r.ok){ toast(groupName + ' → ' + nodeName, 'ok'); refresh(); }
+      else toast(errText(r, '切换失败'), 'err');
+    }).catch(function(e){
+      busy.select = false;
+      toast(String(e), 'err');
+    });
+  }
+
+  function renderNodeList(card, g, st){
+    var nodes = filterSortNodes(normalizeCandidates(g.candidates), st);
+    var box = el('div', 'nodes');
+    if (!nodes.length){
+      box.appendChild(el('div', 'empty', st.filter ? '没有匹配的节点' : '该组没有候选节点'));
+      card.appendChild(box);
+      return;
+    }
+    nodes.forEach(function(c){
+      var row = el('button', 'node' + (c.name === g.now ? ' active' : '') + (g.switchable ? '' : ' readonly'));
+      row.type = 'button';
+      row.setAttribute('aria-label', c.name);
+      if (c.type) row.appendChild(el('span', 'ntype', c.type));
+      row.appendChild(el('span', 'nname', c.name));
+      if (c.name === g.now) row.appendChild(el('span', 'mark', '当前'));
+      var dl = delayLabel(c.name);
+      row.appendChild(el('span', dl.cls, dl.text));
+      if (g.switchable){
+        row.onclick = function(){
+          if (c.name === g.now) return;
+          selectNode(g.name, c.name);
+        };
+      } else {
+        row.disabled = true;
+      }
+      box.appendChild(row);
+    });
+    card.appendChild(box);
+  }
+
   function renderGroups(groups){
     var box = document.getElementById('groups');
     box.textContent = '';
+    lastGroups = groups || [];
     if (!groups || !groups.length){
       box.appendChild(el('div', 'empty', '内核未运行，启动后这里会列出可切换的策略组。'));
       return;
     }
+
+    // 仅一组时默认展开；多组时保留用户展开状态，首次默认全收起
+    if (groups.length === 1) uiState(groups[0].name).open = true;
+
     groups.forEach(function(g){
+      var st = uiState(g.name);
       var card = el('div', 'g');
-      var head = el('div', 'head');
-      head.appendChild(el('span', 'name', g.name));
-      head.appendChild(el('span', 'type', g.type));
+      var toggle = el('button', 'g-toggle');
+      toggle.type = 'button';
+      toggle.setAttribute('aria-expanded', st.open ? 'true' : 'false');
+      toggle.appendChild(el('span', 'chev', st.open ? '▼' : '▶'));
+      toggle.appendChild(el('span', 'name', g.name));
+      toggle.appendChild(el('span', 'type', g.type));
       var now = el('span', 'now');
       now.appendChild(document.createTextNode('当前 '));
       now.appendChild(el('b', null, g.now || '(未选中)'));
       var nowDelay = delayLabel(g.now);
       if (g.now && nowDelay.text !== '-'){
         now.appendChild(document.createTextNode(' · '));
-        var nd = el('span', nowDelay.cls, nowDelay.text);
-        now.appendChild(nd);
+        now.appendChild(el('span', nowDelay.cls, nowDelay.text));
       }
-      head.appendChild(now);
-      card.appendChild(head);
+      toggle.appendChild(now);
+      toggle.onclick = function(){
+        st.open = !st.open;
+        renderGroups(lastGroups);
+      };
+      card.appendChild(toggle);
+
+      if (!st.open){
+        box.appendChild(card);
+        return;
+      }
 
       if (!g.switchable){
-        card.appendChild(el('div', 'tip', '该组由内核自动挑选（延迟测速 / 故障转移），不能手动切换。'));
-      } else {
-        var row = el('div', 'row');
-        var sel = document.createElement('select');
-        sel.setAttribute('aria-label', g.name + ' 节点');
-        (g.candidates || []).forEach(function(n){
-          var o = document.createElement('option');
-          o.value = n;
-          var dl = delayLabel(n);
-          o.textContent = dl.text === '-' ? n : (n + '  (' + dl.text + ')');
-          if (n === g.now) o.selected = true;
-          sel.appendChild(o);
-        });
-        var btn = el('button', null, '切换');
-        btn.onclick = function(){
-          if (busy.select) return;
-          busy.select = true;
-          setBusy(btn, true);
-          api('/api/select', { group: g.name, node: sel.value }).then(function(r){
-            busy.select = false;
-            setBusy(btn, false);
-            if (r && r.ok){ toast(g.name + ' → ' + sel.value, 'ok'); refresh(); }
-            else toast(errText(r, '切换失败'), 'err');
-          }).catch(function(e){
-            busy.select = false;
-            setBusy(btn, false);
-            toast(String(e), 'err');
-          });
-        };
-        row.appendChild(sel);
-        row.appendChild(btn);
-        card.appendChild(row);
+        card.appendChild(el('div', 'tip', '该组由内核自动挑选（延迟测速 / 故障转移），不能手动切换；仍可查看与测速。'));
       }
+
+      var tools = el('div', 'tools');
+      var search = document.createElement('input');
+      search.type = 'search';
+      search.placeholder = '搜索节点…';
+      search.value = st.filter || '';
+      search.setAttribute('aria-label', g.name + ' 搜索');
+      search.setAttribute('data-gsearch', g.name);
+      search.oninput = function(){
+        st.filter = search.value;
+        renderGroups(lastGroups);
+        var again = box.querySelector('input[data-gsearch]');
+        // 按组名找回输入框，避免整卡重绘丢焦点
+        var inputs = box.querySelectorAll('input[data-gsearch]');
+        for (var i = 0; i < inputs.length; i++){
+          if (inputs[i].getAttribute('data-gsearch') === g.name){ again = inputs[i]; break; }
+        }
+        if (again){
+          again.focus();
+          try{ again.setSelectionRange(again.value.length, again.value.length); }catch(e){}
+        }
+      };
+
+      var sort = document.createElement('select');
+      sort.className = 'sort';
+      sort.setAttribute('aria-label', g.name + ' 排序');
+      [['default','默认顺序'],['delay','按延迟'],['name','按名称']].forEach(function(opt){
+        var o = document.createElement('option');
+        o.value = opt[0];
+        o.textContent = opt[1];
+        if (st.sort === opt[0]) o.selected = true;
+        sort.appendChild(o);
+      });
+      sort.onchange = function(){
+        st.sort = sort.value;
+        renderGroups(lastGroups);
+      };
+
+      var testBtn = el('button', null, '测速');
+      testBtn.onclick = function(){ runSpeed(g.name, testBtn); };
+
+      tools.appendChild(search);
+      tools.appendChild(sort);
+      tools.appendChild(testBtn);
+      card.appendChild(tools);
+      renderNodeList(card, g, st);
       box.appendChild(card);
     });
   }
@@ -463,10 +632,13 @@ select{
       setText('v-port', s.mixedPort || '-');
       setModeUI(String(s.mode || '').toLowerCase());
 
+      seedDelaysFromGroups(s.groups);
+
       var box = document.getElementById('groups');
       var ae = document.activeElement;
-      var selecting = ae && ae.tagName === 'SELECT' && box && box.contains(ae);
-      if (!selecting) renderGroups(s.groups);
+      var typing = ae && ae.tagName === 'INPUT' && ae.type === 'search' && box && box.contains(ae);
+      if (!typing) renderGroups(s.groups);
+      else lastGroups = s.groups || [];
       return s;
     });
   }
@@ -509,22 +681,25 @@ select{
     });
   }
 
-  function runSpeed(){
+  function runSpeed(groupName, btn){
     if (!needToken()) return;
-    var btn = document.getElementById('b-speed');
-    if (busy.speed) return;
-    busy.speed = true;
-    setBusy(btn, true);
-    document.getElementById('speed-meta').textContent = '测速中…';
-    api('/api/speed', {}).then(function(r){
-      busy.speed = false;
-      setBusy(btn, false);
+    var key = groupName ? ('speed:' + groupName) : 'speed';
+    if (busy[key]) return;
+    busy[key] = true;
+    var globalBtn = document.getElementById('b-speed');
+    setBusy(btn || globalBtn, true);
+    document.getElementById('speed-meta').textContent = groupName
+      ? ('测速中（' + groupName + '）…')
+      : '测速中…';
+    var body = groupName ? { group: groupName } : {};
+    api('/api/speed', body).then(function(r){
+      busy[key] = false;
+      setBusy(btn || globalBtn, false);
       if (!r || !r.ok){
         document.getElementById('speed-meta').textContent = '';
         toast(errText(r, '测速失败'), 'err');
         return;
       }
-      delayMap = Object.create(null);
       (r.results || []).forEach(function(x){
         delayMap[x.name] = { state: 'measured', delay: x.delay };
       });
@@ -533,14 +708,20 @@ select{
       });
       var st = r.stats || {};
       document.getElementById('speed-meta').textContent =
-        (st.ok || 0) + '/' + (st.total || 0) + ' 可用'
+        (groupName ? (groupName + ' · ') : '')
+        + (st.ok || 0) + '/' + (st.total || 0) + ' 可用'
         + (st.fastest != null ? (' · 最快 ' + st.fastest + ' ms') : '')
         + (st.average != null ? (' · 平均 ' + st.average + ' ms') : '');
-      toast('测速完成', 'ok');
+      toast(groupName ? (groupName + ' 测速完成') : '测速完成', 'ok');
+      if (groupName){
+        uiState(groupName).open = true;
+        uiState(groupName).sort = 'delay';
+      }
+      renderGroups(lastGroups);
       refresh();
     }).catch(function(e){
-      busy.speed = false;
-      setBusy(btn, false);
+      busy[key] = false;
+      setBusy(btn || globalBtn, false);
       document.getElementById('speed-meta').textContent = '';
       toast(String(e), 'err');
     });
@@ -592,7 +773,7 @@ select{
     action('/api/proxy/off', {}, '关代理', this);
   };
   document.getElementById('b-refresh').onclick = function(){ refresh(); };
-  document.getElementById('b-speed').onclick = function(){ runSpeed(); };
+  document.getElementById('b-speed').onclick = function(){ runSpeed(null, this); };
   document.getElementById('b-flush').onclick = function(){ closeConn(null, this); };
 
   var modeBtns = document.querySelectorAll('#mode-seg [data-mode]');

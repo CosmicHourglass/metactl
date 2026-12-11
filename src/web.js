@@ -90,6 +90,7 @@ function safeProxyState(ctx) {
 }
 
 function groupRowsFull(proxies) {
+  // candidates 已是 { name, type, delay }；delay 来自 history 末条
   return nodes.groupRows(proxies).map((g) => {
     const d = nodes.groupDetail(proxies, g.name);
     return {
@@ -147,7 +148,14 @@ async function speedPayload(ctx, body) {
     fail('E_SPEED_NO_NODES', '订阅里没有可测速的代理组',
       '请执行 metactl init 更新订阅');
   }
-  const { chosen, universe } = speed.pickGroups(groups, null);
+  // body.group：字符串或数组，只测指定组；缺省仍全量测速
+  let only = null;
+  if (body && body.group != null) {
+    only = Array.isArray(body.group) ? body.group.map(String) : [String(body.group)];
+    only = only.filter((x) => x.trim());
+    if (!only.length) only = null;
+  }
+  const { chosen, universe } = speed.pickGroups(groups, only);
   const names = speed.leafNodes(proxies, universe);
   if (!names.length) {
     fail('E_SPEED_NO_NODES', '没有可测速的实际节点',

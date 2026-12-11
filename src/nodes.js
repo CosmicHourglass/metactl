@@ -23,6 +23,76 @@ function isSwitchable(group) {
     && String(group.type || '').toLowerCase() === SWITCHABLE_TYPE;
 }
 
+// 取节点 history 末条延迟。内核未测过时没有 history；超时常见为大值，交给展示层分类。
+function lastHistoryDelay(proxy) {
+  if (!proxy || !Array.isArray(proxy.history) || !proxy.history.length) return null;
+  const last = proxy.history[proxy.history.length - 1];
+  const ms = Number(last && last.delay);
+  if (!Number.isFinite(ms) || ms < 0) return null;
+  return ms;
+}
+
+// 把候选名列表扩成 { name, type, delay }，delay 来自 history 末条（可能为 null）。
+function enrichCandidates(proxies, names) {
+  const list = Array.isArray(names) ? names : [];
+  return list.map((name) => {
+    const n = String(name);
+    const p = proxies && proxies[n];
+    return {
+      name: n,
+      type: p && p.type != null ? String(p.type) : '',
+      delay: lastHistoryDelay(p),
+    };
+  });
+}
+
+// 模糊匹配：精确 → 忽略大小写精确 → 唯一子串。多命中抛 AMBIGUOUS，零命中抛 BAD_*。
+function matchName(names, query, kind) {
+  const label = kind === 'group' ? '策略组' : '节点';
+  const code = kind === 'group' ? 'E_SELECT_BAD_GROUP' : 'E_SELECT_BAD_NODE';
+  const q = String(query == null ? '' : query).trim();
+  const list = (Array.isArray(names) ? names : []).map((n) => String(n));
+  if (!q) {
+    fail(code, `缺少${label}名`, kind === 'group'
+      ? '可用组名见 metactl select'
+      : '候选节点见 metactl select <组名>');
+  }
+
+  if (list.indexOf(q) >= 0) return q;
+
+  const lower = q.toLowerCase();
+  const exactCi = list.filter((n) => n.toLowerCase() === lower);
+  if (exactCi.length === 1) return exactCi[0];
+  if (exactCi.length > 1) {
+    fail('E_SELECT_AMBIGUOUS', `${label}名「${q}」匹配到多个（大小写不同）`,
+      `请改用完整名称：${exactCi.slice(0, 8).join(' / ')}${exactCi.length > 8 ? ' ...' : ''}`);
+  }
+
+  const partial = list.filter((n) => n.toLowerCase().indexOf(lower) >= 0);
+  if (partial.length === 1) return partial[0];
+  if (partial.length > 1) {
+    fail('E_SELECT_AMBIGUOUS', `${label}名「${q}」匹配到 ${partial.length} 个`,
+      `请写得更完整：${partial.slice(0, 8).join(' / ')}${partial.length > 8 ? ' ...' : ''}`);
+  }
+
+  const head = list.slice(0, 10).join(' / ');
+  fail(code, `找不到${label}: ${q}`,
+    list.length
+      ? `可选：${head}${list.length > 10 ? ' ...' : ''}`
+      : (kind === 'group' ? '可用组名见 metactl select' : '该组没有候选节点'));
+}
+
+// 解析交互编号（1-based）。返回索引或 null（取消 / 空）；非法抛 USAGE。
+function parseChoiceIndex(answer, count) {
+  const raw = String(answer == null ? '' : answer).trim().toLowerCase();
+  if (!raw || raw === 'q' || raw === 'quit') return null;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1 || n > count) {
+    fail('E_USAGE', `无效编号: ${answer}`, `请输入 1-${count}，或 q 取消`);
+  }
+  return n - 1;
+}
+
 // 组列表。all 数组是代理组的标志；节点本身没有 all。
 function groupRows(proxies) {
   const rows = [];
@@ -39,7 +109,7 @@ function groupRows(proxies) {
   return rows.sort((a, b) => String(a.name).localeCompare(String(b.name)));
 }
 
-// 某个组的候选节点 + 当前选中
+// 某个组的候选节点 + 当前选中。candidates 为 enrichment 对象数组。
 function groupDetail(proxies, name) {
   const g = proxies && proxies[name];
   if (!g || !Array.isArray(g.all)) return null;
@@ -48,7 +118,7 @@ function groupDetail(proxies, name) {
     type: String(g.type || ''),
     now: g.now == null ? null : String(g.now),
     switchable: isSwitchable(g),
-    candidates: g.all.slice(),
+    candidates: enrichCandidates(proxies, g.all),
   };
 }
 
@@ -110,4 +180,5 @@ async function switchNode(ctx, groupName, nodeName, opts) {
 
 module.exports = {
   SWITCHABLE_TYPE, isSwitchable, groupRows, groupDetail, loadProxies, switchNode,
+  lastHistoryDelay, enrichCandidates, matchName, parseChoiceIndex,
 };
